@@ -245,6 +245,67 @@ export default function InvoiceScanPage() {
   const [restored, setRestored] = useState(false);
   const loadedDraft = useRef(false);
 
+  // The same vendors deliver the same things nearly every day — New Ganesh
+  // brings milk, Maa Annapurna brings the same sabzi. Their bills are
+  // handwritten, which no reader gets right, but last time's lines are
+  // already in the books. So once a vendor is chosen, last bill's items and
+  // rates are offered as a starting point (only quantities left to type),
+  // and every rate is checked against what this vendor charged before.
+  const [vendorHistory, setVendorHistory] = useState<{
+    lastDate: string;
+    lastItems: { item_name: string; unit: string; rate: number }[];
+    rates: Record<string, { rate: number; date: string }>;
+  } | null>(null);
+  useEffect(() => {
+    setVendorHistory(null);
+    if (!supplierId || !selectedCanteen || selectedCanteen === "all") return;
+    let gone = false;
+    (async () => {
+      const { data } = await supabase
+        .from("purchases")
+        .select("created_at, status, purchase_items(item_name, unit, rate, quantity)")
+        .eq("canteen_id", selectedCanteen)
+        .eq("supplier_id", supplierId)
+        .order("created_at", { ascending: false })
+        .limit(8);
+      const bills = ((data || []) as any[])
+        .filter((b) => b.status !== "rejected" && b.purchase_items?.length);
+      if (gone || !bills.length) return;
+      const rates: Record<string, { rate: number; date: string }> = {};
+      for (const b of bills) {
+        for (const it of b.purchase_items) {
+          const key = String(it.item_name || "").trim().toLowerCase();
+          if (key && !rates[key] && Number(it.rate) > 0) {
+            rates[key] = { rate: Number(it.rate), date: b.created_at };
+          }
+        }
+      }
+      setVendorHistory({
+        lastDate: bills[0].created_at,
+        lastItems: bills[0].purchase_items
+          .filter((it: any) => String(it.item_name || "").trim())
+          .map((it: any) => ({ item_name: String(it.item_name).trim(), unit: it.unit || "", rate: Number(it.rate) || 0 })),
+        rates,
+      });
+    })();
+    return () => { gone = true; };
+  }, [supplierId, selectedCanteen]);
+
+  const fillFromLastBill = () => {
+    if (!vendorHistory) return;
+    setScannedItems(vendorHistory.lastItems.map((it) => {
+      const hit = (ingredients || []).find((g: any) => g.name.trim().toLowerCase() === it.item_name.toLowerCase());
+      return {
+        item_name: it.item_name, quantity: 0, unit: it.unit, rate: it.rate, total: 0,
+        matched: !!hit, ingredient_id: hit?.id, stock_unit: hit?.unit,
+        confidence_score: 1, conversion_confirmed: false,
+      };
+    }));
+    toast.success("Pichhle bill ke items bhar diye — ab sirf qty likhein, rate badla ho to badlein");
+  };
+
+  const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
   // A scanned-but-unsaved bill is the most expensive thing on any screen in
   // this app: the photo, the scan and every line read back off it. If the
   // phone kills the app before Save is pressed it all has to be done again,
@@ -734,6 +795,21 @@ export default function InvoiceScanPage() {
               <Card className="border border-accent/30 bg-accent/5 shadow-sm">
                 <CardContent className="p-3 text-xs">
                   Invoice photo attached hai. Paper dekhkar vendor, invoice number/date aur har item ki quantity, unit aur rate bharein.
+                  {!supplierId && <> Pehle <b>vendor chunein</b> — uske pichhle bill ke items apne aap aa jayenge.</>}
+                </CardContent>
+              </Card>
+            )}
+
+            {vendorHistory && vendorHistory.lastItems.length > 0 && !scannedItems.some(i => i.item_name?.trim()) && (
+              <Card className="border border-primary/30 bg-primary/5 shadow-sm">
+                <CardContent className="p-3 flex items-center justify-between gap-3 flex-wrap">
+                  <p className="text-xs">
+                    Is vendor ka pichhla bill <b>{dayOf(vendorHistory.lastDate)}</b> ka hai — {vendorHistory.lastItems.length} item.
+                    {" "}Wahi items aur rate bhar dein? Aapko sirf <b>qty</b> likhni hogi.
+                  </p>
+                  <Button size="sm" className="h-8 text-xs" onClick={fillFromLastBill}>
+                    Pichhle bill se bharo
+                  </Button>
                 </CardContent>
               </Card>
             )}
@@ -803,6 +879,29 @@ export default function InvoiceScanPage() {
                           <Badge variant="secondary" className="bg-accent/10 text-accent text-[10px] border-accent/20">
                             new item — will be created
                           </Badge>
+                        )}
+                        {(() => {
+                          const before = vendorHistory?.rates[item.item_name?.trim().toLowerCase()];
+                          if (!before || !(item.rate > 0)) return null;
+                          const change = (item.rate - before.rate) / before.rate;
+                          if (change > 0.05) {
+                            return (
+                              <Badge variant="secondary" className="bg-destructive/10 text-destructive text-[10px] border-destructive/30">
+                                ⚠ rate badha: pichhli baar ₹{before.rate} ({dayOf(before.date)}), ab ₹{item.rate} · +{Math.round(change * 100)}%
+                              </Badge>
+                            );
+                          }
+                          if (change < -0.05) {
+                            return (
+                              <Badge variant="secondary" className="bg-green-500/10 text-green-600 text-[10px] border-green-500/20">
+                                rate kam: pichhli baar ₹{before.rate}
+                              </Badge>
+                            );
+                          }
+                          return null;
+                        })()}
+                        {item.quantity <= 0 && item.item_name?.trim() && (
+                          <Badge variant="secondary" className="text-[10px]">qty khali — ye line save nahi hogi</Badge>
                         )}
                         {/* A name a letter or two off an item already in stock
                             is a typo far more often than it is a new thing.
