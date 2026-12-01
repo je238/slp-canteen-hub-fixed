@@ -39,6 +39,9 @@ function editDistance(a: string, b: string): number {
   return d[a.length][b.length];
 }
 
+/** What the last parse found, for the temporary test-mode message. */
+export let lastParseNote = "";
+
 /** Item rows and a matching total from a bill's text, or null if it does not add up. */
 export function parseBillText(text: string): LocalBill | null {
   const lines = text.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -94,9 +97,11 @@ export function parseBillText(text: string): LocalBill | null {
     const unit = UNIT.test(after) ? canonUnit(after) : UNIT.test(between) ? canonUnit(between) : null;
     items.push({ item_name: name, quantity: qn.v, rate: rn.v, total: an.v, unit });
   }
+  lastParseNote = `${items.length} line mili, total ${totals.length} number`;
   if (!items.length) return null;
   const sum = Math.round(items.reduce((s, i) => s + i.total, 0) * 100) / 100;
   const matched = totals.find(t => near(sum, t));
+  lastParseNote = `${items.length} line, jod ₹${sum}, bill ke total: ${totals.slice(0, 6).join(", ") || "nahi mila"}`;
   if (matched == null) return null;
 
   const all = lines.join("\n");

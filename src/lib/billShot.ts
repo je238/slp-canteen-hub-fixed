@@ -12,7 +12,9 @@
 // row must satisfy qty x rate = amount and the rows must add up to a total
 // printed on the bill. On 7 real screenshots: 5 read correctly, 2 handed to
 // the scanner, none accepted wrongly.
-import { parseBillText, type LocalBill } from "@/lib/billPdf";
+import { parseBillText, lastParseNote, type LocalBill } from "@/lib/billPdf";
+
+export let lastShotNote = "";
 
 const loadImage = (base64: string, mimeType: string) =>
   new Promise<HTMLImageElement>((resolve, reject) => {
@@ -59,7 +61,9 @@ function prepare(img: HTMLImageElement): HTMLCanvasElement {
 
 export async function looksLikeScreenshot(base64: string, mimeType: string): Promise<boolean> {
   try {
-    return whiteShare(await loadImage(base64, mimeType)) >= 0.45;
+    const ws = whiteShare(await loadImage(base64, mimeType));
+    lastShotNote = `safed ${Math.round(ws * 100)}%`;
+    return ws >= 0.45;
   } catch {
     return false;
   }
@@ -70,7 +74,9 @@ export async function readScreenshotBill(base64: string, mimeType: string): Prom
   let worker: any = null;
   try {
     const img = await loadImage(base64, mimeType);
-    if (whiteShare(img) < 0.45) return null;
+    const ws = whiteShare(img);
+    lastShotNote = `safed ${Math.round(ws * 100)}%`;
+    if (ws < 0.45) return null;
     const Tesseract = (await import("tesseract.js")).default;
     worker = await Tesseract.createWorker("eng");
     await worker.setParameters({ tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" } as any);
@@ -78,7 +84,10 @@ export async function readScreenshotBill(base64: string, mimeType: string): Prom
     // contrast-stretched copy rescues some of the rest.
     const first = parseBillText((await worker.recognize(img)).data.text || "");
     if (first) return first;
-    return parseBillText((await worker.recognize(prepare(img))).data.text || "");
+    const n1 = lastParseNote;
+    const second = parseBillText((await worker.recognize(prepare(img))).data.text || "");
+    lastShotNote += ` · pehli baar: ${n1} · doosri baar: ${lastParseNote}`;
+    return second;
   } catch {
     return null;
   } finally {

@@ -15,7 +15,13 @@ import { compressImage, toCompressedBase64 } from "@/lib/image";
 import ScanProgress from "@/components/ScanProgress";
 import { scanBase64 } from "@/lib/scan";
 import { readPdfBill } from "@/lib/billPdf";
-import { looksLikeScreenshot, readScreenshotBill } from "@/lib/billShot";
+import { looksLikeScreenshot, readScreenshotBill, lastShotNote } from "@/lib/billShot";
+import { lastParseNote } from "@/lib/billPdf";
+
+// TEMPORARY (owner test, 1 Dec night): until this moment the paid scanner is
+// skipped and the free reader says why it could not read a bill. Expires by
+// itself; remove after the test.
+const FREE_ONLY_UNTIL = Date.parse("2026-12-01T18:40:00Z");
 import FilePickButton from "@/components/FilePickButton";
 import { saveDraft, loadDraft, clearDraft } from "@/lib/draft";
 import { cleanVendorName, isPlausibleVendorName } from "@/lib/vendorName";
@@ -453,6 +459,13 @@ export default function InvoiceScanPage() {
       setScanStage("Screenshot padh rahe hain (free)");
       local = await readScreenshotBill(imageBase64, mimeType);
       if (!local) setScanStage("Sending it to be read");
+    }
+    if (!local && Date.now() < FREE_ONLY_UNTIL) {
+      const isPdf = mimeType === "application/pdf";
+      const shot = !isPdf && (await looksLikeScreenshot(imageBase64, mimeType));
+      toast.error(`TEST: free reader nahi padh paya (Gemini abhi band). ${isPdf ? `PDF · ${lastParseNote}` : shot ? `Screenshot · ${lastShotNote}` : `Camera photo maana gaya · ${lastShotNote || "free reader sirf screenshot/PDF padhta hai"}`}`, { duration: 30000 });
+      setProcessing(false);
+      return;
     }
     const data: any = local ?? await scanBase64(imageBase64, mimeType, "invoice", setScanStage, selectedCanteen);
     const rawItems: any[] = data?.items || [];
