@@ -15,6 +15,7 @@ import { compressImage, toCompressedBase64 } from "@/lib/image";
 import ScanProgress from "@/components/ScanProgress";
 import { scanBase64 } from "@/lib/scan";
 import { readPdfBill } from "@/lib/billPdf";
+import { looksLikeScreenshot, readScreenshotBill } from "@/lib/billShot";
 import FilePickButton from "@/components/FilePickButton";
 import { saveDraft, loadDraft, clearDraft } from "@/lib/draft";
 import { cleanVendorName, isPlausibleVendorName } from "@/lib/vendorName";
@@ -444,7 +445,15 @@ export default function InvoiceScanPage() {
     try {
     // A computer-made PDF carries its own text: read it here, free and exact,
     // and only fall back to the paid scanner when the rows don't add up.
-    const local = mimeType === "application/pdf" ? await readPdfBill(imageBase64) : null;
+    // A screenshot of such a PDF is tried the same way; a camera photo is not.
+    let local = null;
+    if (mimeType === "application/pdf") {
+      local = await readPdfBill(imageBase64);
+    } else if (await looksLikeScreenshot(imageBase64, mimeType)) {
+      setScanStage("Screenshot padh rahe hain (free)");
+      local = await readScreenshotBill(imageBase64, mimeType);
+      if (!local) setScanStage("Sending it to be read");
+    }
     const data: any = local ?? await scanBase64(imageBase64, mimeType, "invoice", setScanStage, selectedCanteen);
     const rawItems: any[] = data?.items || [];
     // These bills are handwritten, mostly in Hindi — the scan will get names
@@ -485,7 +494,7 @@ export default function InvoiceScanPage() {
 
     setStep("review");
     if (local) {
-      toast.success(`PDF se seedha padha — ${matched.length} item, total ₹${local.invoice.grand_total.toLocaleString("en-IN")} mil gaya. Vendor check kar lein.`);
+      toast.success(`${mimeType === "application/pdf" ? "PDF" : "Screenshot"} se seedha padha (free) — ${matched.length} item, total ₹${local.invoice.grand_total.toLocaleString("en-IN")} mil gaya. Vendor check kar lein.`);
     } else {
       logOcrEvent("success");
       toast.success(`Extracted ${matched.length} items!`);

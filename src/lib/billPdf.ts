@@ -30,6 +30,15 @@ const canonUnit = (raw: string) => {
   return u;
 };
 
+function editDistance(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
 /** Item rows and a matching total from a bill's text, or null if it does not add up. */
 export function parseBillText(text: string): LocalBill | null {
   const lines = text.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -37,7 +46,16 @@ export function parseBillText(text: string): LocalBill | null {
   const totals: number[] = [];
   for (const line of lines) {
     const nums = [...line.matchAll(NUM)].map(m => ({ v: toNum(m[0]), i: m.index ?? 0, len: m[0].length }));
-    if (TOTAL_WORD.test(line)) { nums.forEach(n => n.v > 0 && totals.push(n.v)); continue; }
+    if (TOTAL_WORD.test(line)) {
+      nums.forEach(n => {
+        if (!(n.v > 0)) return;
+        totals.push(n.v);
+        // OCR reads the ₹ sign as a leading 2 or 7 ("21,56,520.00").
+        const raw = line.slice(n.i, n.i + n.len).replace(/[₹\s]/g, "");
+        if (/^\d\d{0,2}(,\d{2,3})+(\.\d+)?$/.test(raw) && raw.split(",")[0].length >= 2) totals.push(toNum(raw.slice(1)));
+      });
+      continue;
+    }
     if (nums.length < 3) continue;
     // qty, rate, amount in that order, amount as far right as possible.
     let best: { a: number; b: number; c: number } | null = null;
@@ -47,8 +65,24 @@ export function parseBillText(text: string): LocalBill | null {
           const q = nums[a].v, r = nums[b].v, amt = nums[c].v;
           if (q > 0 && r > 0 && amt > 0 && near(q * r, amt)) { best = { a, b, c }; break; }
         }
+    // A screenshot read by OCR often garbles the rate by one character
+    // ("9200" for 92.00, "5.00" for 52.00) while qty and amount are fine.
+    // Then the rate is amount / qty, accepted only when it is a clean price
+    // and its digits differ from what was read by at most one character.
+    let fixedRate: number | null = null;
+    if (!best) {
+      const c = nums.length - 1, amt = nums[c].v;
+      for (let a = 0; a < c - 1 && !best; a++) {
+        const q = nums[a].v, b = a + 1;
+        if (!(q > 0) || !(amt > 0) || b >= c) continue;
+        const r = Math.round((amt / q) * 100) / 100;
+        if (!(r > 0) || !near(q * r, amt)) continue;
+        const read = line.slice(nums[b].i, nums[b].i + nums[b].len).replace(/\D/g, "");
+        if (editDistance(read, r.toFixed(2).replace(/\D/g, "")) <= 1) { best = { a, b, c }; fixedRate = r; }
+      }
+    }
     if (!best) continue;
-    const qn = nums[best.a], rn = nums[best.b], an = nums[best.c];
+    const qn = nums[best.a], rn = { ...nums[best.b], v: fixedRate ?? nums[best.b].v }, an = nums[best.c];
     const name = line.slice(0, qn.i)
       .replace(/^\W*\d{1,3}\s*[.)|/]?\s*/, "")   // serial number
       .replace(/\b\d{4,8}\b/g, " ")              // HSN code
