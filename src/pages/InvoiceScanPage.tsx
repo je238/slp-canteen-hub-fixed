@@ -942,9 +942,9 @@ export default function InvoiceScanPage() {
                               });
                             }} />
                         </div>
-                        <div className="w-16"><Label className="text-[10px]">Qty</Label><Input type="number" className="h-8 text-xs" value={item.quantity} onChange={e => updateScannedItem(idx, { quantity: Number(e.target.value), total: Number(e.target.value) * item.rate })} /></div>
+                        <div className="w-16"><Label className="text-[10px]">Qty</Label><Input type="number" step="any" className="h-8 text-xs" placeholder="0" value={item.quantity || ""} onChange={e => updateScannedItem(idx, { quantity: Number(e.target.value), total: Number(e.target.value) * item.rate })} /></div>
                         <div className="w-16"><Label className="text-[10px]">Unit</Label><Input className="h-8 text-xs" value={item.unit} onChange={e => updateScannedItem(idx, { unit: e.target.value })} /></div>
-                        <div className="w-20"><Label className="text-[10px]">Rate (₹)</Label><Input type="number" className="h-8 text-xs" value={item.rate} onChange={e => updateScannedItem(idx, { rate: Number(e.target.value), total: item.quantity * Number(e.target.value) })} /></div>
+                        <div className="w-20"><Label className="text-[10px]">Rate (₹)</Label><Input type="number" step="any" className="h-8 text-xs" placeholder="0" value={item.rate || ""} onChange={e => updateScannedItem(idx, { rate: Number(e.target.value), total: item.quantity * Number(e.target.value) })} /></div>
                         <div className="w-20"><Label className="text-[10px]">Total</Label><Input className="h-8 text-xs" value={`₹${item.total}`} readOnly /></div>
                         <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive"
                           onClick={() => setScannedItems(prev => prev.filter((_, i) => i !== idx))}
