@@ -41,6 +41,28 @@ interface ScannedItem {
   return_reason?: string;
 }
 
+// Qty and rate boxes. A plain number input bound to a number cannot be
+// emptied (it snaps back to 0), loses a half-typed "146.", and on many
+// Android keyboards shows no decimal point at all. This one keeps what is
+// typed as text, opens the decimal keypad, takes a comma as a point, and
+// hands the parent a number.
+function NumBox({ value, onChange, className }: { value: number; onChange: (n: number) => void; className?: string }) {
+  const [text, setText] = useState(value ? String(value) : "");
+  useEffect(() => {
+    // Follow changes made elsewhere (scan, "pichhle bill se bharo"), but not our own typing.
+    setText(prev => ((Number(prev.replace(",", ".")) || 0) === (value || 0) ? prev : value ? String(value) : ""));
+  }, [value]);
+  return (
+    <Input type="text" inputMode="decimal" autoComplete="off" className={className} placeholder="0" value={text}
+      onFocus={e => e.target.select()}
+      onChange={e => {
+        const t = e.target.value.replace(",", ".").replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1");
+        setText(t);
+        onChange(Number(t) || 0);
+      }} />
+  );
+}
+
 const returnedOf = (i: ScannedItem) => Math.max(0, Number(i.returned_qty) || 0);
 const keptOf = (i: ScannedItem) => Math.max(0, i.quantity - returnedOf(i));
 const returnedValue = (items: ScannedItem[]) => items.reduce((s, i) => s + returnedOf(i) * i.rate, 0);
@@ -942,9 +964,9 @@ export default function InvoiceScanPage() {
                               });
                             }} />
                         </div>
-                        <div className="w-16"><Label className="text-[10px]">Qty</Label><Input type="number" step="any" className="h-8 text-xs" placeholder="0" value={item.quantity || ""} onChange={e => updateScannedItem(idx, { quantity: Number(e.target.value), total: Number(e.target.value) * item.rate })} /></div>
+                        <div className="w-16"><Label className="text-[10px]">Qty</Label><NumBox className="h-8 text-xs" value={item.quantity} onChange={n => updateScannedItem(idx, { quantity: n, total: n * item.rate })} /></div>
                         <div className="w-16"><Label className="text-[10px]">Unit</Label><Input className="h-8 text-xs" value={item.unit} onChange={e => updateScannedItem(idx, { unit: e.target.value })} /></div>
-                        <div className="w-20"><Label className="text-[10px]">Rate (₹)</Label><Input type="number" step="any" className="h-8 text-xs" placeholder="0" value={item.rate || ""} onChange={e => updateScannedItem(idx, { rate: Number(e.target.value), total: item.quantity * Number(e.target.value) })} /></div>
+                        <div className="w-20"><Label className="text-[10px]">Rate (₹)</Label><NumBox className="h-8 text-xs" value={item.rate} onChange={n => updateScannedItem(idx, { rate: n, total: item.quantity * n })} /></div>
                         <div className="w-20"><Label className="text-[10px]">Total</Label><Input className="h-8 text-xs" value={`₹${item.total}`} readOnly /></div>
                         <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive"
                           onClick={() => setScannedItems(prev => prev.filter((_, i) => i !== idx))}
