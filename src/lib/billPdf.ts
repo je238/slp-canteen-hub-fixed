@@ -61,12 +61,13 @@ export function parseBillText(text: string): LocalBill | null {
     }
     if (nums.length < 3) continue;
     // qty, rate, amount in that order, amount as far right as possible.
+    // A rate of exactly 1 is how OCR noise passes (amount x 1 = amount): never accepted.
     let best: { a: number; b: number; c: number } | null = null;
     for (let c = nums.length - 1; c >= 2 && !best; c--)
       for (let b = c - 1; b >= 1 && !best; b--)
         for (let a = b - 1; a >= 0; a--) {
           const q = nums[a].v, r = nums[b].v, amt = nums[c].v;
-          if (q > 0 && r > 0 && amt > 0 && near(q * r, amt)) { best = { a, b, c }; break; }
+          if (q > 0 && r > 0 && r !== 1 && amt > 0 && near(q * r, amt)) { best = { a, b, c }; break; }
         }
     // A screenshot read by OCR often garbles the rate by one character
     // ("9200" for 92.00, "5.00" for 52.00) while qty and amount are fine.
@@ -79,7 +80,7 @@ export function parseBillText(text: string): LocalBill | null {
         const q = nums[a].v, b = a + 1;
         if (!(q > 0) || !(amt > 0) || b >= c) continue;
         const r = Math.round((amt / q) * 100) / 100;
-        if (!(r > 0) || !near(q * r, amt)) continue;
+        if (!(r > 0) || r === 1 || !near(q * r, amt)) continue;
         const read = line.slice(nums[b].i, nums[b].i + nums[b].len).replace(/\D/g, "");
         if (editDistance(read, r.toFixed(2).replace(/\D/g, "")) <= 1) { best = { a, b, c }; fixedRate = r; }
       }
