@@ -14,6 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { compressImage, toCompressedBase64 } from "@/lib/image";
 import ScanProgress from "@/components/ScanProgress";
 import { scanBase64 } from "@/lib/scan";
+import { readPdfBill } from "@/lib/billPdf";
 import FilePickButton from "@/components/FilePickButton";
 import { saveDraft, loadDraft, clearDraft } from "@/lib/draft";
 import { cleanVendorName, isPlausibleVendorName } from "@/lib/vendorName";
@@ -441,7 +442,10 @@ export default function InvoiceScanPage() {
     // discards the response body and reports every failure as "Edge Function
     // returned a non-2xx status code", so the reason never reached anyone.
     try {
-    const data = await scanBase64(imageBase64, mimeType, "invoice", setScanStage, selectedCanteen);
+    // A computer-made PDF carries its own text: read it here, free and exact,
+    // and only fall back to the paid scanner when the rows don't add up.
+    const local = mimeType === "application/pdf" ? await readPdfBill(imageBase64) : null;
+    const data: any = local ?? await scanBase64(imageBase64, mimeType, "invoice", setScanStage, selectedCanteen);
     const rawItems: any[] = data?.items || [];
     // These bills are handwritten, mostly in Hindi — the scan will get names
     // wrong. We keep whatever it read, show it as an editable field, and let
@@ -480,8 +484,12 @@ export default function InvoiceScanPage() {
     setSupplierId(await matchOrCreateVendor(meta));
 
     setStep("review");
-    logOcrEvent("success");
-    toast.success(`Extracted ${matched.length} items!`);
+    if (local) {
+      toast.success(`PDF se seedha padha — ${matched.length} item, total ₹${local.invoice.grand_total.toLocaleString("en-IN")} mil gaya. Vendor check kar lein.`);
+    } else {
+      logOcrEvent("success");
+      toast.success(`Extracted ${matched.length} items!`);
+    }
     setProcessing(false);
     } catch (error) {
       logOcrEvent("failed", error);
