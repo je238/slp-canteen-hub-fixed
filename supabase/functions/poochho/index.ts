@@ -3,8 +3,9 @@
 //
 // Who answers: Qwen on our own laptop (Ollama, reached through a Cloudflare
 // tunnel the laptop registers here every few minutes). When the laptop is off
-// or slow, the free Google key answers instead, and the paid key only if that
-// is used up too.
+// or slow, the free Google key answers instead. The paid key is not used, so
+// the bot costs nothing; if the free key's daily limit runs out too, the
+// manager is asked to try again later.
 //
 // Two kinds of answer:
 // 1. The everyday questions (wastage, rates, payments) go to fixed reports.
@@ -440,15 +441,15 @@ Deno.serve(async (req) => {
   const started = Date.now();
   const day = today();
 
-  // Engines in order: laptop (if it checked in within 10 min), free key, paid key.
+  // Engines in order: laptop (if it checked in within 10 min), then the free
+  // Google key. The paid key (GEMINI_API_KEY, the invoice scanner's) is never
+  // used here: the owner wants the bot to cost nothing.
   const engines: Engine[] = [];
   const { data: eng } = await service.from("poochho_engine").select("url, model, token, seen_at").eq("id", 1).maybeSingle();
   if (eng?.url && eng.token && eng.seen_at && Date.now() - new Date(eng.seen_at).getTime() < 10 * 60_000)
     engines.push(ollama(eng.url, eng.model, eng.token));
   const freeKey = Deno.env.get("GEMINI_FREE_KEY")?.trim();
-  const paidKey = Deno.env.get("GEMINI_API_KEY")?.trim();
   if (freeKey) engines.push(gemini(freeKey, "gemini-free"));
-  if (paidKey) engines.push(gemini(paidKey, "gemini-paid"));
 
   const asked = history.length ? `EARLIER: ${history.join(" | ")}\nNOW: ${question}` : question;
 
