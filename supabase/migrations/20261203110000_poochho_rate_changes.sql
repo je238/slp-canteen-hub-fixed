@@ -31,3 +31,37 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.poochho_rate_changes(uuid, int) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.poochho_rate_changes(uuid, int) TO authenticated;
+
+-- "Onion ka pichla rate aur naya rate": per vendor, the latest rate and the
+-- rate it had before it last changed (with that date). The return type
+-- changes, so the function is replaced.
+DROP FUNCTION IF EXISTS public.poochho_vendor_rates(uuid, text, int);
+CREATE FUNCTION public.poochho_vendor_rates(p_canteen_id uuid, p_item text DEFAULT NULL, p_days int DEFAULT 60)
+RETURNS TABLE(item_name text, vendor text, unit text, previous_rate numeric, previous_date date, last_rate numeric, last_date date, bills int)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF public.my_rank() < 20 OR NOT public.can_access_canteen(p_canteen_id) THEN
+    RAISE EXCEPTION 'You do not have access to this site';
+  END IF;
+  RETURN QUERY
+  WITH r AS (
+    SELECT initcap(lower(btrim(pi.item_name))) AS item, coalesce(s.name, 'Vendor not set') AS vend,
+           lower(pi.unit) AS u, pi.rate, p.created_at
+    FROM public.purchase_items pi
+    JOIN public.purchases p ON p.id = pi.purchase_id
+    LEFT JOIN public.suppliers s ON s.id = p.supplier_id
+    WHERE p.canteen_id = p_canteen_id AND p.status = 'confirmed' AND pi.rate > 0
+      AND p.created_at >= now() - make_interval(days => greatest(1, least(coalesce(p_days, 60), 365)))
+      AND (coalesce(btrim(p_item), '') = '' OR pi.item_name ILIKE '%' || btrim(p_item) || '%')
+  ), r2 AS (
+    SELECT r.*, first_value(r.rate) OVER (PARTITION BY r.item, r.vend ORDER BY r.created_at DESC) AS last_r FROM r
+  )
+  SELECT r2.item, r2.vend, max(r2.u),
+    (array_agg(r2.rate ORDER BY r2.created_at DESC) FILTER (WHERE r2.rate <> r2.last_r))[1],
+    (array_agg(r2.created_at::date ORDER BY r2.created_at DESC) FILTER (WHERE r2.rate <> r2.last_r))[1],
+    max(r2.last_r), max(r2.created_at)::date, count(*)::int
+  FROM r2 GROUP BY r2.item, r2.vend
+  ORDER BY max(r2.created_at) DESC LIMIT 30;
+END $$;
+REVOKE ALL ON FUNCTION public.poochho_vendor_rates(uuid, text, int) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.poochho_vendor_rates(uuid, text, int) TO authenticated;

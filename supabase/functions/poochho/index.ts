@@ -22,46 +22,55 @@ const json = (body: unknown, status = 200) =>
 const TOOLS = {
   wastage_by_dish: {
     say: "dish-wise wastage in kg (which dish wastes most food)",
-    format: "1. dish_name: wasted_kg kg (times_served baar bana)",
     rpc: "poochho_wastage_by_dish",
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_days: a.days ?? 30 }),
   },
   rate_changes: {
-    say: "which items got costlier or cheaper: latest bill rate vs the earlier rate (rate badha / mehnga hua / rate kam hua)",
-    format: "1. item_name (vendor): ₹old_avg_rate → ₹latest_rate per unit (change_pct%)",
+    say: "which items (no single item named) got costlier or cheaper: latest bill rate vs the earlier rate (kis kis item ka rate badha / kya mehnga hua)",
     rpc: "poochho_rate_changes",
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_days: a.days ?? 60 }),
   },
   vendor_rates: {
-    say: "current rate of ONE named item and which vendor gives it at what price (e.g. 'paneer ka rate', 'tamatar kis vendor se')",
-    format: "1. item_name — vendor: ₹last_rate per unit (min_rate se max_rate tak)",
+    say: "anything about the rate of ONE named item: its current and previous rate, how much it rose, which vendor gives it at what price (e.g. 'paneer ka rate', 'onion ka pichla aur naya rate', 'tomato ka rate kitna badha')",
     rpc: "poochho_vendor_rates",
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_item: a.item ?? null, p_days: a.days ?? 60 }),
   },
   payment_due: {
     say: "money still owed to vendors (unpaid bills)",
-    format: "1. vendor: ₹amount_due (bills bill)",
     rpc: "poochho_payment_due",
     args: (_a: Args, cid: string) => ({ p_canteen_id: cid }),
   },
 } as const;
 type ToolName = keyof typeof TOOLS;
+
+// The model often passes the Hindi name on; bills here are written in English.
+const HINDI_ITEM: Record<string, string> = {
+  pyaz: "Onion", pyaj: "Onion", piyaz: "Onion", piyaj: "Onion", kanda: "Onion",
+  tamatar: "Tomato", tamater: "Tomato", aloo: "Potato", alu: "Potato", batata: "Potato",
+  tel: "Oil", doodh: "Milk", dudh: "Milk", dahi: "Curd", chawal: "Rice", chaval: "Rice",
+  atta: "Atta", cheeni: "Sugar", chini: "Sugar", shakkar: "Sugar", namak: "Salt",
+  adrak: "Ginger", lahsun: "Garlic", lehsun: "Garlic", mirchi: "Chilli", hari_mirch: "Chilli",
+  dhaniya: "Coriander", gobhi: "Cauliflower", gobi: "Cauliflower", patta_gobhi: "Cabbage",
+  bhindi: "Bhindi", baingan: "Brinjal", matar: "Peas", nimbu: "Lemon", kheera: "Cucumber",
+  gajar: "Carrot", palak: "Palak", methi: "Methi", lauki: "Lauki", kaddu: "Pumpkin",
+  anda: "Egg", ande: "Egg", besan: "Besan", maida: "Maida", sooji: "Suji", suji: "Suji",
+};
 type Args = { tool?: string; days?: number; item?: string | null };
 
 const ROUTER = `You route questions from an Indian canteen manager (Hinglish, Hindi or English) to ONE database report.
 Reports:
 ${Object.entries(TOOLS).map(([k, t]) => `- ${k}: ${t.say}`).join("\n")}
 - none: anything else (greetings, recipes, questions no report answers)
-Spelling is often wrong ("tate" = rate, "wastej" = wastage). "kis kis item ke rate bade" = rate_changes.
+Spelling is often wrong ("tate" = rate, "wastej" = wastage). "kis kis item ke rate bade" = rate_changes. If ONE item is named, it is always vendor_rates.
 
 Reply with JSON only: {"tool": "<name>", "days": <number or null>, "item": "<item name in English or null>"}
 item: only when the question itself names one item, written the way an English bill would (pyaz -> Onion, aloo -> Potato, tel -> Oil). If no single item is named, item is null.
 days: "aaj"=1, "is hafte"/"7 din"=7, "is mahine"/"mahina"=30, "3 mahine"=90; null if not said.`;
 
-const WRITER = `You are "SLP AI Bot", the helper inside SLP Canteen Hub. Answer the manager in short, simple Hinglish (Roman script), 2-5 lines.
-Use ONLY the numbers in DATA. Never invent, estimate or round them differently. Wastage is in kg, money in ₹.
-DATA is already sorted. If it has several rows, list each of the first 5 as its own line in the FORMAT given (each field name replaced by that row's value), then one short Hinglish line of summary.
-If DATA is empty, say plainly that the app has no entries for this yet.`;
+const WRITER = `You are "SLP AI Bot", the helper inside SLP Canteen Hub. The manager already sees the LIST.
+Reply with ONE plain Hinglish sentence (Roman script) telling the manager what to notice. It is a sentence, not a list line: never start with a number.
+Examples: "Sabse zyada wastage Toor Dal mein hua, 168.5 kg." / "Onion Maa Annapurna se ₹18 se badh kar ₹32 ho gaya." / "Sambhar M. ka rate ₹65 se ₹600 hua, bill ek baar check karein."
+Copy numbers exactly from the LIST; never add new numbers.`;
 
 type Engine = { name: string; chat: (system: string, user: string, asJson: boolean) => Promise<string> };
 
@@ -153,13 +162,19 @@ async function ask(engines: Engine[], system: string, user: string, asJson: bool
 /** Wording for when no model answers: the rows themselves, readable. */
 function plain(tool: ToolName, rows: any[]): string {
   if (!rows.length) return "Is cheez ki abhi app mein koi entry nahi hai.";
+  const kg = (v: unknown) => `${Number(v)}`;
+  const rs = (v: unknown) => `₹${Number(v).toLocaleString("en-IN")}`;
   if (tool === "wastage_by_dish")
-    return "Sabse zyada wastage:\n" + rows.slice(0, 5).map((r, i) => `${i + 1}. ${r.dish_name}: ${r.wasted_kg} kg (${r.times_served} baar bana)`).join("\n");
+    return "Sabse zyada wastage:\n" + rows.slice(0, 5).map((r, i) => `${i + 1}. ${r.dish_name}: ${kg(r.wasted_kg)} kg (${r.times_served} baar bana)`).join("\n");
   if (tool === "rate_changes")
-    return "Rate mein badlav:\n" + rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.item_name} (${r.vendor}): ₹${r.old_avg_rate} → ₹${r.latest_rate} (${r.change_pct}%)`).join("\n");
+    return "Rate mein badlav (purana average → latest bill):\n" + rows.slice(0, 8).map((r, i) =>
+      `${i + 1}. ${r.item_name} (${r.vendor}): ${rs(r.old_avg_rate)} → ${rs(r.latest_rate)}${r.unit ? `/${r.unit}` : ""} (${Number(r.change_pct) > 0 ? "+" : ""}${r.change_pct}%)`).join("\n");
   if (tool === "payment_due")
-    return "Baaki payment:\n" + rows.slice(0, 8).map(r => `• ${r.vendor}: ₹${r.amount_due} (${r.bills} bill)`).join("\n");
-  return rows.slice(0, 8).map(r => `• ${r.item_name} — ${r.vendor}: ₹${r.last_rate}/${r.unit} (kam se kam ₹${r.min_rate}, zyada se zyada ₹${r.max_rate})`).join("\n");
+    return "Baaki payment:\n" + rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.vendor}: ${rs(r.amount_due)} (${r.bills} bill, sabse purana ${r.oldest_bill})`).join("\n");
+  return rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.item_name} — ${r.vendor}: ` +
+    (r.previous_rate != null
+      ? `pehle ${rs(r.previous_rate)} (${r.previous_date} tak), ab ${rs(r.last_rate)}/${r.unit ?? ""} (${r.last_date})`
+      : `${rs(r.last_rate)}/${r.unit ?? ""}, rate nahi badla (last bill ${r.last_date})`)).join("\n");
 }
 
 Deno.serve(async (req) => {
@@ -221,7 +236,8 @@ Deno.serve(async (req) => {
 
   // Small models sometimes put a placeholder in "item" ("none", "vendor"); only a real item narrows rates.
   const item = String(choice.item ?? "").trim();
-  choice.item = tool === "vendor_rates" && item.length >= 2 && !/^(none|null|item|items|vendor|dish|rate|sabji|sabzi)$/i.test(item) ? item : null;
+  choice.item = tool === "vendor_rates" && item.length >= 2 && !/^(none|null|item|items|vendor|dish|rate|sabji|sabzi)$/i.test(item)
+    ? (HINDI_ITEM[item.toLowerCase().replace(/\s+/g, "_")] ?? item) : null;
 
   let answer: string, rows: any[] = [], engine = routedBy;
   if (!tool) {
@@ -232,15 +248,22 @@ Deno.serve(async (req) => {
     if (error) return json({ ok: false, error: error.message }, 400);
     rows = (data as any[]) ?? [];
     if (!rows.length && choice.item) {
-      // The item may be named differently on the bills: show all rates instead.
-      const all = await user.rpc(t.rpc, t.args({ ...choice, item: null }, canteenId) as any);
-      if (!all.error) rows = (all.data as any[]) ?? [];
+      // Say so plainly; a list of every other item only confuses.
+      answer = `"${choice.item}" naam se pichhle ${choice.days ?? 60} din mein koi confirmed bill nahi mila. Bill par jo naam likha hota hai, wo likh kar poochhein.`;
+      const ms = Date.now() - started;
+      await service.from("poochho_log").insert({ asked_by: who.user.id, canteen_id: canteenId, question, tool, tool_args: choice, answer, engine, ms });
+      return json({ ok: true, answer, tool, days: choice.days ?? null, rows, engine, ms });
     }
-    try {
-      const r = await ask(engines, WRITER, `QUESTION: ${question}\nREPORT: ${t.say}${choice.days ? `, last ${choice.days} days` : ""}\nFORMAT: ${t.format}\nDATA: ${JSON.stringify(rows.slice(0, 15))}`, false);
-      answer = r.text; engine = r.engine;
-    } catch {
-      answer = plain(tool, rows);
+    // The list is built here from the rows, so its numbers are always exact;
+    // the model only adds one line on what stands out.
+    answer = plain(tool, rows);
+    if (rows.length) {
+      try {
+        const r = await ask(engines, WRITER, `QUESTION: ${question}\nLIST:\n${answer}`, false);
+        const line = r.text.split("\n").map(l => l.trim()).filter(l => l && !/^\d+[.)]/.test(l))[0] ?? "";
+        if (line) answer += `\n\n${line}`;
+        engine = r.engine;
+      } catch { /* the list alone is the answer */ }
     }
   }
 
