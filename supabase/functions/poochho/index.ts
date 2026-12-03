@@ -101,7 +101,7 @@ Reports:
 - store_short: what the store / store keeper did NOT give, gave less, cut or cancelled from a requisition, and on which day
 - punch_diff: difference (antar) between our actual headcount and the company's final / punch count (Eicher final, client count)
 - bills_pending: vendor invoice / bill not received yet (bill nahi aaya, invoice pending)
-- purchases: what was bought / purchased / which saman came, how much was bought, from which vendor, on a day or in a month
+- purchases: everything bought / which saman came, on a day or in a month (no single item named; one named item is vendor_rates)
 - query: any other question about this canteen's data in the app: stock, store, requisitions, issue, purchases total, headcount, plates, meals, staff, attendance, late, budget, menu
 - none: greetings, "what can you do / kya kya aata hai / kya poochh sakta hoon", recipes, general knowledge
 
@@ -117,6 +117,7 @@ Examples:
 "kis kis item ke rate bade" -> {"tool":"rate_changes","dish":null,"item":null,"days":null}
 "paneer ka purana aur naya rate" -> {"tool":"vendor_rates","dish":null,"item":"Paneer","days":null}
 "lahsun kis vendor se sasta" -> {"tool":"vendor_rates","dish":null,"item":"Garlic","days":null}
+"tamatar kis vendor se kitne ka aaya" -> {"tool":"vendor_rates","dish":null,"item":"Tomato","days":null}
 "sabse profitable menu konsa hai" -> {"tool":"menu_profit","dish":null,"item":null,"days":null}
 "kis meal mein ghata hua" -> {"tool":"menu_profit","dish":null,"item":null,"days":null}
 "store wale ne kya kam diya" -> {"tool":"store_short","dish":null,"item":null,"days":null}
@@ -372,7 +373,7 @@ const rs = (v: unknown) => `₹${Number(v).toLocaleString("en-IN")}`;
 
 /** The answer's list, built from the rows so its numbers are exact. */
 function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
-  if (!rows.length) return "Is cheez ki abhi app mein koi entry nahi hai.";
+  if (!rows.length) return `${range.label} mein is cheez ki abhi app mein koi entry nahi hai. Pichhla mahina ya koi aur din poochh kar dekhein.`;
   if (tool === "wastage") {
     if (rows[0].period) {
       const dishes = new Set(rows.map(r => r.dish_name));
@@ -605,7 +606,9 @@ Deno.serve(async (req) => {
   answer = plain(tool, rows, range);
   if (tool === "menu_profit") rows = [...rows.slice(0, 5), ...rows.slice(-3).filter(r => Number(r.profit) < 0)];
   else rows = rows.slice(0, 40); // the table under the answer stays short
-  if (rows.length) {
+  // The purchases list speaks for itself; a one-line summary of it was once
+  // wrong (it gave Cucumber's 2483 kg as Tomato's).
+  if (rows.length && tool !== "purchases") {
     try {
       const r = await ask(engines, WRITER, `QUESTION: ${asked}\nLIST:\n${answer}`, false);
       const line = r.text.split("\n").map(l => l.trim()).filter(l => l && !/^\d+[.)]/.test(l) && !l.startsWith("•"))[0] ?? "";
