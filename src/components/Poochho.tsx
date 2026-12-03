@@ -15,13 +15,14 @@ type Turn = { q: string; a?: string; rows?: any[]; engine?: string; error?: stri
 
 const EXAMPLES = [
   "Is mahine sabse zyada wastage kis dish mein hua?",
+  "Kis kis item ka rate badha?",
   "Tamatar kis vendor se kitne ka aaya?",
   "Kis vendor ka payment baaki hai?",
 ];
 
 const COLS: Record<string, string> = {
   dish_name: "Dish", wasted_kg: "Wastage kg", times_served: "Kitni baar", avg_kg: "Avg kg",
-  item_name: "Item", vendor: "Vendor", unit: "Unit", last_rate: "Last rate", min_rate: "Kam", max_rate: "Zyada",
+  item_name: "Item", vendor: "Vendor", unit: "Unit", old_avg_rate: "Pehle", latest_rate: "Ab", change_pct: "Badlav %", latest_date: "Last bill", last_rate: "Last rate", min_rate: "Kam", max_rate: "Zyada",
   bills: "Bill", amount_due: "Baaki ₹", oldest_bill: "Purana bill", last_date: "Last date",
 };
 

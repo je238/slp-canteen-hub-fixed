@@ -22,16 +22,25 @@ const json = (body: unknown, status = 200) =>
 const TOOLS = {
   wastage_by_dish: {
     say: "dish-wise wastage in kg (which dish wastes most food)",
+    format: "1. dish_name: wasted_kg kg (times_served baar bana)",
     rpc: "poochho_wastage_by_dish",
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_days: a.days ?? 30 }),
   },
+  rate_changes: {
+    say: "which items got costlier or cheaper: latest bill rate vs the earlier rate (rate badha / mehnga hua / rate kam hua)",
+    format: "1. item_name (vendor): ₹old_avg_rate → ₹latest_rate per unit (change_pct%)",
+    rpc: "poochho_rate_changes",
+    args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_days: a.days ?? 60 }),
+  },
   vendor_rates: {
-    say: "rate each vendor charged for items bought (sabzi, oil, atta...); set item if one is named",
+    say: "current rate of ONE named item and which vendor gives it at what price (e.g. 'paneer ka rate', 'tamatar kis vendor se')",
+    format: "1. item_name — vendor: ₹last_rate per unit (min_rate se max_rate tak)",
     rpc: "poochho_vendor_rates",
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_item: a.item ?? null, p_days: a.days ?? 60 }),
   },
   payment_due: {
     say: "money still owed to vendors (unpaid bills)",
+    format: "1. vendor: ₹amount_due (bills bill)",
     rpc: "poochho_payment_due",
     args: (_a: Args, cid: string) => ({ p_canteen_id: cid }),
   },
@@ -43,14 +52,15 @@ const ROUTER = `You route questions from an Indian canteen manager (Hinglish, Hi
 Reports:
 ${Object.entries(TOOLS).map(([k, t]) => `- ${k}: ${t.say}`).join("\n")}
 - none: anything else (greetings, recipes, questions no report answers)
+Spelling is often wrong ("tate" = rate, "wastej" = wastage). "kis kis item ke rate bade" = rate_changes.
 
 Reply with JSON only: {"tool": "<name>", "days": <number or null>, "item": "<item name in English or null>"}
-item: only for vendor_rates, the item as an English bill would write it (tamatar=Tomato, pyaz=Onion, aloo=Potato, tel=Oil, doodh=Milk, chawal=Rice); null otherwise.
+item: only when the question itself names one item, written the way an English bill would (pyaz -> Onion, aloo -> Potato, tel -> Oil). If no single item is named, item is null.
 days: "aaj"=1, "is hafte"/"7 din"=7, "is mahine"/"mahina"=30, "3 mahine"=90; null if not said.`;
 
 const WRITER = `You are "SLP AI Bot", the helper inside SLP Canteen Hub. Answer the manager in short, simple Hinglish (Roman script), 2-5 lines.
 Use ONLY the numbers in DATA. Never invent, estimate or round them differently. Wastage is in kg, money in ₹.
-DATA is already sorted. If it has several rows, list each of the first 5 as its own line ("1. Name: number"), then one short line of summary.
+DATA is already sorted. If it has several rows, list each of the first 5 as its own line in the FORMAT given (each field name replaced by that row's value), then one short Hinglish line of summary.
 If DATA is empty, say plainly that the app has no entries for this yet.`;
 
 type Engine = { name: string; chat: (system: string, user: string, asJson: boolean) => Promise<string> };
@@ -145,6 +155,8 @@ function plain(tool: ToolName, rows: any[]): string {
   if (!rows.length) return "Is cheez ki abhi app mein koi entry nahi hai.";
   if (tool === "wastage_by_dish")
     return "Sabse zyada wastage:\n" + rows.slice(0, 5).map((r, i) => `${i + 1}. ${r.dish_name}: ${r.wasted_kg} kg (${r.times_served} baar bana)`).join("\n");
+  if (tool === "rate_changes")
+    return "Rate mein badlav:\n" + rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.item_name} (${r.vendor}): ₹${r.old_avg_rate} → ₹${r.latest_rate} (${r.change_pct}%)`).join("\n");
   if (tool === "payment_due")
     return "Baaki payment:\n" + rows.slice(0, 8).map(r => `• ${r.vendor}: ₹${r.amount_due} (${r.bills} bill)`).join("\n");
   return rows.slice(0, 8).map(r => `• ${r.item_name} — ${r.vendor}: ₹${r.last_rate}/${r.unit} (kam se kam ₹${r.min_rate}, zyada se zyada ₹${r.max_rate})`).join("\n");
@@ -213,7 +225,7 @@ Deno.serve(async (req) => {
 
   let answer: string, rows: any[] = [], engine = routedBy;
   if (!tool) {
-    answer = "Abhi main ye bata sakta hoon: kis dish mein sabse zyada wastage, vendor ka rate, aur kis vendor ka payment baaki hai. Inme se kuch poochhiye.";
+    answer = "Abhi main ye bata sakta hoon: kis dish mein sabse zyada wastage, kis item ka rate badha, kisi item ka vendor-wise rate, aur kis vendor ka payment baaki hai. Inme se kuch poochhiye.";
   } else {
     const t = TOOLS[tool];
     const { data, error } = await user.rpc(t.rpc, t.args(choice, canteenId) as any);
@@ -225,7 +237,7 @@ Deno.serve(async (req) => {
       if (!all.error) rows = (all.data as any[]) ?? [];
     }
     try {
-      const r = await ask(engines, WRITER, `QUESTION: ${question}\nREPORT: ${t.say}${choice.days ? `, last ${choice.days} days` : ""}\nDATA: ${JSON.stringify(rows.slice(0, 15))}`, false);
+      const r = await ask(engines, WRITER, `QUESTION: ${question}\nREPORT: ${t.say}${choice.days ? `, last ${choice.days} days` : ""}\nFORMAT: ${t.format}\nDATA: ${JSON.stringify(rows.slice(0, 15))}`, false);
       answer = r.text; engine = r.engine;
     } catch {
       answer = plain(tool, rows);
