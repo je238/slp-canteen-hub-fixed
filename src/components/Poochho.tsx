@@ -28,7 +28,7 @@ const EXAMPLES = [
 const COLS: Record<string, string> = {
   dish_name: "Dish", wasted_kg: "Wastage kg", times_served: "Kitni baar", avg_kg: "Avg kg",
   item_name: "Item", vendor: "Vendor", unit: "Unit", old_avg_rate: "Pehle", latest_rate: "Ab", change_pct: "Badlav %", latest_date: "Last bill", previous_rate: "Pichhla rate", previous_date: "Kab tak", last_rate: "Last rate", min_rate: "Kam", max_rate: "Zyada",
-  bills: "Bill", amount_due: "Baaki ₹", oldest_bill: "Purana bill", last_date: "Last date", period: "Mahina",
+  bills: "Bill", amount_due: "Baaki ₹", oldest_bill: "Purana bill", last_date: "Last date", period: "Mahina", is_transfer: "Transfer?", items: "Saman", item_count: "Kitne item",
   menu_date: "Din", meal_period: "Meal", dishes: "Menu", people: "Log", plate_rate: "Plate ₹", income: "Kamai ₹", food_cost: "Kharch ₹", profit: "Munafa ₹", margin_pct: "Margin %",
   req_date: "Din", req_no: "Req #", asked: "Maanga", given: "Diya", not_given: "Nahi diya", reason: "Wajah",
   actual: "Actual", company_final: "Company final", diff: "Antar", diff_value: "Antar ₹", bill_date: "Kharid", amount: "₹", days_waiting: "Din se",

@@ -24,7 +24,7 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-type Args = { tool?: string; days?: number | null; month?: string | null; item?: string | null; dish?: string | null };
+type Args = { tool?: string; days?: number | null; month?: string | null; date?: string | null; item?: string | null; dish?: string | null };
 type Range = { from: string; to: string; label: string };
 
 const TOOLS = {
@@ -56,6 +56,11 @@ const TOOLS = {
   punch_diff: {
     say: "gap between our actual headcount and the company's final (punch) count",
     rpc: "poochho_punch_diff",
+    args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
+  },
+  purchases: {
+    say: "what was bought (kharid / purchase / saman aaya) on a day or in a month: per vendor, amount and the items",
+    rpc: "poochho_purchases",
     args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
   },
   bills_pending: {
@@ -96,6 +101,7 @@ Reports:
 - store_short: what the store / store keeper did NOT give, gave less, cut or cancelled from a requisition, and on which day
 - punch_diff: difference (antar) between our actual headcount and the company's final / punch count (Eicher final, client count)
 - bills_pending: vendor invoice / bill not received yet (bill nahi aaya, invoice pending)
+- purchases: what was bought / purchased / which saman came, how much was bought, from which vendor, on a day or in a month
 - query: any other question about this canteen's data in the app: stock, store, requisitions, issue, purchases total, headcount, plates, meals, staff, attendance, late, budget, menu
 - none: greetings, "what can you do / kya kya aata hai / kya poochh sakta hoon", recipes, general knowledge
 
@@ -115,7 +121,11 @@ Examples:
 "kis meal mein ghata hua" -> {"tool":"menu_profit","dish":null,"item":null,"days":null}
 "store wale ne kya kam diya" -> {"tool":"store_short","dish":null,"item":null,"days":null}
 "actual aur company final count mein kitna fark" -> {"tool":"punch_diff","dish":null,"item":null,"days":null}
+"company ne kitne plate kam maane" -> {"tool":"punch_diff","dish":null,"item":null,"days":null}
 "kis vendor ka bill abhi tak nahi aaya" -> {"tool":"bills_pending","dish":null,"item":null,"days":null}
+"2 dec ki sari purchase batao" -> {"tool":"purchases","dish":null,"item":null,"days":null}
+"kal kya kya saman aaya" -> {"tool":"purchases","dish":null,"item":null,"days":null}
+"is mahine kitne ka saman kharida" -> {"tool":"purchases","dish":null,"item":null,"days":null}
 "kisko paisa dena baaki hai" -> {"tool":"payment_due","dish":null,"item":null,"days":null}
 "store mein besan kitna hai" -> {"tool":"query","dish":null,"item":null,"days":null}
 "parso dinner mein kitne log aaye" -> {"tool":"query","dish":null,"item":null,"days":null}
@@ -129,7 +139,9 @@ NOW: kin dino mein company final count actual se kam tha -> {"tool":"punch_diff"
 EARLIER: sabse profitable menu konsa | kis vendor ka bill nahi aaya
 NOW: tum kya kya kar sakte ho -> {"tool":"none","dish":null,"item":null,"days":null}
 EARLIER: toor dal ka wastage
-NOW: aur november me -> {"tool":"wastage","dish":"toor dal","item":null,"days":null}`;
+NOW: aur november me -> {"tool":"wastage","dish":"toor dal","item":null,"days":null}
+EARLIER: 2 dec ki purchase batao
+NOW: kya kharida -> {"tool":"purchases","dish":null,"item":null,"days":null}`;
 
 const WRITER = `You are "SLP AI Bot", the helper inside SLP Canteen Hub. The manager already sees the LIST.
 Reply with ONE plain Hinglish sentence (Roman script) telling the manager what to notice. It is a sentence, not a list line: never start with a number.
@@ -164,7 +176,7 @@ ${SCHEMA}
 Rules:
 - Only this canteen: every table with canteen_id gets canteen_id = '${cid}'.
 - Stock in the store NOW is ingredients.current_stock (not stock_ledger).
-- Money spent on purchases is purchases.total_amount, only status = 'confirmed' and is_opening is not true; the bill date is purchases.created_at::date.
+- Money spent on purchases is purchases.total_amount, only status = 'confirmed' and is_opening is not true; the bill date is (purchases.created_at AT TIME ZONE 'Asia/Kolkata')::date.
 - People who ate = menu_plans.actual_headcount (expected_headcount if that is null), per menu_date and meal_period.
 - "kitne requisition" = count of requisitions rows; quantities are in requisition_items.
 - Item names (atta, oil, paneer...) are ingredients.name: join requisition_items / stock_ledger / kitchen_returns to ingredients on ingredient_id. Issued amount is requisition_items.issued_qty.
@@ -176,7 +188,7 @@ Q: store mein chawal kitna hai
 Q: kal kitne requisition issue hue
 {"sql": "SELECT count(*) AS requisitions FROM requisitions WHERE canteen_id = '${cid}' AND req_date = '${yday}' AND status = 'issued'"}
 Q: october mein kis vendor se kitne ka saman aaya
-{"sql": "SELECT s.name AS vendor, round(sum(p.total_amount), 2) AS amount FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.canteen_id = '${cid}' AND p.status = 'confirmed' AND p.is_opening IS NOT TRUE AND p.created_at::date BETWEEN '2026-10-01' AND '2026-10-31' GROUP BY s.name ORDER BY amount DESC LIMIT 20"}
+{"sql": "SELECT s.name AS vendor, round(sum(p.total_amount), 2) AS amount FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.canteen_id = '${cid}' AND p.status = 'confirmed' AND p.is_opening IS NOT TRUE AND (p.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN '2026-10-01' AND '2026-10-31' GROUP BY s.name ORDER BY amount DESC LIMIT 20"}
 Q: aaj breakfast mein kitne log aaye
 {"sql": "SELECT meal_period, coalesce(actual_headcount, expected_headcount) AS people FROM menu_plans WHERE canteen_id = '${cid}' AND menu_date = '${day}' AND meal_period = 'breakfast'"}
 Reply with JSON only: {"sql": "<the query>"}`;
@@ -184,6 +196,7 @@ Reply with JSON only: {"sql": "<the query>"}`;
 
 const QUERY_WRITER = `You are "SLP AI Bot". Answer the manager's QUESTION (the NOW part; EARLIER is only context) in 1-4 short lines of simple Hinglish (Roman script), using ONLY the DATA rows (they came from the app's database).
 Say plainly what the DATA shows, using its column names (e.g. "issued_value" = issue hue saman ki keemat). Never call it profit, loss or anything the columns do not say.
+Name every row you mention (vendor, item, dish, date) and write money with ₹; never list bare numbers.
 Copy numbers exactly. If DATA is empty, say the app has no entries for this. If DATA does not answer the QUESTION, say so.`;
 
 // Functions and keywords a generated query may call with "(".
@@ -311,9 +324,38 @@ function monthIn(q: string, day: string): string | null {
   return null;
 }
 
-/** The period a question is about: a named month, the last N days, or a default. */
+const MONTH_STEM = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
+const STEM_NO: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+/** One day named in the question ("2 dec", "2/12", "aaj", "kal", "parso"), as YYYY-MM-DD, never after today. */
+function dayIn(q: string, day: string): string | null {
+  const t = Date.parse(day);
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const pick = (dd: number, mm: number) => {
+    if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return null;
+    let y = Number(day.slice(0, 4));
+    let d = `${y}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    if (d > day) { y -= 1; d = `${y}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`; }
+    return Number.isNaN(Date.parse(d)) ? null : d;
+  };
+  let m = q.match(new RegExp(`\\b(\\d{1,2})\\s*(?:st|nd|rd|th)?\\s*${MONTH_STEM}\\b`, "i"));
+  if (m) return pick(Number(m[1]), STEM_NO[m[2].toLowerCase()]);
+  m = q.match(new RegExp(`\\b${MONTH_STEM}\\s+(\\d{1,2})\\b`, "i"));
+  if (m) return pick(Number(m[2]), STEM_NO[m[1].toLowerCase()]);
+  m = q.match(/\b(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.]\d{2,4})?\b/);
+  if (m) return pick(Number(m[1]), Number(m[2]));
+  if (/\b(aaj|aj|today)\b/i.test(q)) return day;
+  if (/\b(kal|yesterday)\b/i.test(q)) return iso(t - 86400_000);
+  if (/\b(parso|parson)\b/i.test(q)) return iso(t - 2 * 86400_000);
+  return null;
+}
+
+/** The period a question is about: one day, a named month, the last N days, or a default. */
 function rangeFor(a: Args, defDays: number): Range {
   const day = today();
+  if (a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date)) {
+    const label = new Date(Date.parse(a.date)).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    return { from: a.date, to: a.date, label };
+  }
   const m = String(a.month ?? "").match(/^(\d{4})-(\d{2})$/);
   if (m) {
     const y = Number(m[1]), mo = Number(m[2]);
@@ -371,6 +413,14 @@ function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
       `antar ${d > 0 ? "+" : ""}${d.toLocaleString("en-IN")} log (plate rate se ${v < 0 ? "-" : ""}${rs(Math.abs(v))})\n` +
       `Final count actual se kam: ${less.length} meal, zyada: ${more.length} meal, barabar: ${rows.length - less.length - more.length}.\n\nSabse bada antar:\n` +
       rows.filter(r => Number(r.diff) !== 0).slice(0, 6).map((r, i) => `${i + 1}. ${r.menu_date} ${String(r.meal_period).replace("_", " ")}: actual ${r.actual}, final ${r.company_final} (${Number(r.diff) > 0 ? "+" : ""}${r.diff}, ${rs(r.diff_value)})`).join("\n");
+  }
+  if (tool === "purchases") {
+    const total = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    const nBills = rows.reduce((s, r) => s + Number(r.bills ?? 0), 0);
+    return `Kharid (${range.label}, app mein entry ki date se): ${nBills} bill, kul ${rs(total)}\n` +
+      rows.slice(0, 10).map((r, i) => `${i + 1}. ${r.is_transfer ? `${r.vendor} se transfer` : r.vendor}: ${rs(r.amount)} (${r.bills} ${r.is_transfer ? "transfer" : "bill"})` +
+        (r.items ? `\n   ${r.items}${Number(r.item_count) > 12 ? ` …aur ${Number(r.item_count) - 12} item` : ""}` : "")).join("\n") +
+      (rows.length > 10 ? `\n…aur ${rows.length - 10} vendor neeche data mein.` : "");
   }
   if (tool === "bills_pending") {
     const total = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
@@ -466,9 +516,17 @@ Deno.serve(async (req) => {
   // A report name the model made up ("stock", "requisitions") means: some other app question.
   const tool = (!choice.tool || choice.tool === "none" ? null : choice.tool in TOOLS ? choice.tool : "query") as ToolName | null;
   choice.days = choice.days != null && Number(choice.days) > 0 ? Math.min(365, Math.round(Number(choice.days))) : null;
-  // The month is read from the words, not left to the model.
-  choice.month = monthIn(question, day);
-  if (choice.month) choice.days = null;
+  // The day or month is read from the words, not left to the model. A short
+  // follow-up with no time of its own ("kya kharida") keeps the last question's.
+  const timeOf = (q: string) => {
+    const d = dayIn(q, day);
+    return d ? { date: d, month: null } : { date: null, month: monthIn(q, day) };
+  };
+  let when = timeOf(question);
+  if (!when.date && !when.month && history.length && question.split(/\s+/).length <= 4) when = timeOf(history[history.length - 1]);
+  choice.date = when.date;
+  choice.month = when.month;
+  if (choice.date || choice.month) choice.days = null;
 
   // Small models sometimes put a placeholder in "item"/"dish"; only real names narrow a report.
   const clean = (v: unknown) => {
@@ -509,7 +567,7 @@ Deno.serve(async (req) => {
       let candidate = "";
       try {
         const prompt = lastError ? `${asked}\n\nYour previous query failed: ${lastError}\nWrite a corrected query.` : asked;
-        const r = await ask(engines, SQL_WRITER(canteenId, day, choice.month ? (({ from, to }) => `${from} to ${to}`)(rangeFor(choice, 30)) : ""), prompt, true);
+        const r = await ask(engines, SQL_WRITER(canteenId, day, choice.date ? `${choice.date} (that one day)` : choice.month ? (({ from, to }) => `${from} to ${to}`)(rangeFor(choice, 30)) : ""), prompt, true);
         candidate = String(parseJson(r.text).sql ?? "").trim();
         engine = r.engine;
       } catch (e) { lastError = String(e); break; }
