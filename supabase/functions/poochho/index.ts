@@ -58,6 +58,36 @@ const TOOLS = {
     rpc: "poochho_punch_diff",
     args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
   },
+  menu_cost: {
+    say: "food costing of each menu / meal: which had the highest or lowest cost per plate, which menu is good cost-wise",
+    rpc: "poochho_menu_cost",
+    args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
+  },
+  consumption: {
+    say: "average weekly consumption (khapat) of items issued from the store",
+    rpc: "poochho_consumption",
+    args: (a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to, p_item: a.item ?? null }),
+  },
+  item_price: {
+    say: "average purchase price of an item over a period",
+    rpc: "poochho_item_price",
+    args: (a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_item: a.item ?? null, p_from: r.from, p_to: r.to }),
+  },
+  approval_time: {
+    say: "how long approvals take: requisition approval, store issue, purchase approval",
+    rpc: "poochho_approval_time",
+    args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
+  },
+  stock_timing: {
+    say: "at what time of day stock gets updated (purchase in, issue out), and how to improve it",
+    rpc: "poochho_stock_timing",
+    args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
+  },
+  issue_check: {
+    say: "did the store keeper issue items right: issue per 100 people this month vs last month, big jumps to check",
+    rpc: "poochho_issue_check",
+    args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
+  },
   purchases: {
     say: "what was bought (kharid / purchase / saman aaya) on a day or in a month: per vendor, amount and the items",
     rpc: "poochho_purchases",
@@ -101,12 +131,18 @@ Reports:
 - store_short: what the store / store keeper did NOT give, gave less, cut or cancelled from a requisition, and on which day
 - punch_diff: difference (antar) between our actual headcount and the company's final / punch count (Eicher final, client count)
 - bills_pending: vendor invoice / bill not received yet (bill nahi aaya, invoice pending)
-- purchases: everything bought / which saman came, on a day or in a month (no single item named; one named item is vendor_rates)
+- purchases: everything bought / which saman came / total purchase, on a day or in a month (no single item named; one named item is vendor_rates)
+- menu_cost: costing / lagat of a menu: highest or lowest costing menu, cost per plate, which menu is good cost-wise
+- consumption: average weekly / daily consumption (khapat, kitna lagta hai) of items from the store; item = one item if named
+- item_price: only when AVERAGE / ausat price of an item is asked; any other rate question about one item is vendor_rates
+- approval_time: how long approval takes (requisition approve, issue, purchase approve), average time
+- stock_timing: what time of day stock is updated / entered, and how to improve (optimize) it
+- issue_check: did the store keeper issue items correctly / any mistake, comparing with the previous month (zyada saman nikala, galti)
 - query: any other question about this canteen's data in the app: stock, store, requisitions, issue, purchases total, headcount, plates, meals, staff, attendance, late, budget, menu
 - none: greetings, "what can you do / kya kya aata hai / kya poochh sakta hoon", recipes, general knowledge
 
 Reply with JSON only: {"tool": "...", "dish": "...", "item": "...", "days": ...}
-dish = the dish named for wastage, else null. item = the purchased item named for vendor_rates, in English as on a bill, else null. days = number of days if said ("aaj" 1, "7 din" 7), else null.
+dish = the dish named for wastage, else null. item = the item named for vendor_rates, item_price or consumption, in English as on a bill, else null. days = number of days if said ("aaj" 1, "7 din" 7), else null.
 
 Examples:
 "rajma mein kitna wastage hua" -> {"tool":"wastage","dish":"rajma","item":null,"days":null}
@@ -127,6 +163,23 @@ Examples:
 "2 dec ki sari purchase batao" -> {"tool":"purchases","dish":null,"item":null,"days":null}
 "kal kya kya saman aaya" -> {"tool":"purchases","dish":null,"item":null,"days":null}
 "is mahine kitne ka saman kharida" -> {"tool":"purchases","dish":null,"item":null,"days":null}
+"total purchase kitni hui" -> {"tool":"purchases","dish":null,"item":null,"days":null}
+"share menu jisme sabse jyada costing aayi" -> {"tool":"menu_cost","dish":null,"item":null,"days":null}
+"sabse kam lagat wala menu" -> {"tool":"menu_cost","dish":null,"item":null,"days":null}
+"costing wise accha menu kaunsa hai" -> {"tool":"menu_cost","dish":null,"item":null,"days":null}
+"average weekly consumption kya aa raha hai" -> {"tool":"consumption","dish":null,"item":null,"days":null}
+"hafte mein kitna tel lagta hai" -> {"tool":"consumption","dish":null,"item":"Oil","days":null}
+"toor daal ki is month average purchase price" -> {"tool":"item_price","dish":null,"item":"Toor","days":null}
+"paneer ka ausat rate kya pada" -> {"tool":"item_price","dish":null,"item":"Paneer","days":null}
+"approval karne ka average time kya hai" -> {"tool":"approval_time","dish":null,"item":null,"days":null}
+"requisition approve hone mein kitna time lagta hai" -> {"tool":"approval_time","dish":null,"item":null,"days":null}
+"daily kis time par stock update hota hai" -> {"tool":"stock_timing","dish":null,"item":null,"days":null}
+"stock entry ka time kaise sudhaare" -> {"tool":"stock_timing","dish":null,"item":null,"days":null}
+"kaunse menu avoid karna chahiye" -> {"tool":"menu_cost","dish":null,"item":null,"days":null}
+"costing wise good menu suggest karo" -> {"tool":"menu_cost","dish":null,"item":null,"days":null}
+"previous month ka data dekh kar batao store keeper ne sahi items nikale ya mistake hai" -> {"tool":"issue_check","dish":null,"item":null,"days":null}
+"kis item ka issue zyada ho raha hai pichhle mahine se" -> {"tool":"issue_check","dish":null,"item":null,"days":null}
+"kal kitne requisition issue hue" -> {"tool":"query","dish":null,"item":null,"days":null}
 "kisko paisa dena baaki hai" -> {"tool":"payment_due","dish":null,"item":null,"days":null}
 "store mein besan kitna hai" -> {"tool":"query","dish":null,"item":null,"days":null}
 "parso dinner mein kitne log aaye" -> {"tool":"query","dish":null,"item":null,"days":null}
@@ -415,6 +468,75 @@ function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
       `Final count actual se kam: ${less.length} meal, zyada: ${more.length} meal, barabar: ${rows.length - less.length - more.length}.\n\nSabse bada antar:\n` +
       rows.filter(r => Number(r.diff) !== 0).slice(0, 6).map((r, i) => `${i + 1}. ${r.menu_date} ${String(r.meal_period).replace("_", " ")}: actual ${r.actual}, final ${r.company_final} (${Number(r.diff) > 0 ? "+" : ""}${r.diff}, ${rs(r.diff_value)})`).join("\n");
   }
+  if (tool === "menu_cost") {
+    // Sorted by cost as % of the plate rate, so breakfast and dinner compare fairly.
+    const pct = (r: any) => r.cost_pct == null ? Infinity : Number(r.cost_pct);
+    const odd = (r: any) => r.plate_rate != null && Number(r.cost_per_plate) > 3 * Number(r.plate_rate);
+    const ok = rows.filter(r => !odd(r)).sort((a, b) => pct(b) - pct(a));
+    const bad = rows.filter(odd);
+    const line = (r: any, i: number) => `${i + 1}. ${r.menu_date} ${String(r.meal_period).replace("_", " ")} (${r.dishes ?? "-"}): ` +
+      `${rs(r.cost_per_plate)}/plate` + (r.plate_rate != null ? ` (plate rate ${rs(r.plate_rate)} ka ${r.cost_pct}%)` : "") + `, ${r.people} log`;
+    const byMeal = new Map<string, number[]>();
+    for (const r of ok) byMeal.set(r.meal_period, [...(byMeal.get(r.meal_period) ?? []), Number(r.cost_per_plate)]);
+    return `Sabse zyada costing wale menu (${range.label}, plate rate ke % se):\n` + ok.slice(0, 5).map(line).join("\n") +
+      `\n\nSabse kam costing (costing wise sabse acche):\n` + ok.slice(Math.max(5, ok.length - 5)).reverse().map(line).join("\n") +
+      `\n\nMeal-wise average costing/plate: ` + [...byMeal].map(([m, v]) => `${m.replace("_", " ")} ${rs(Math.round(v.reduce((s, x) => s + x, 0) * 100 / v.length) / 100)}`).join(", ") +
+      (bad.length ? `\n\n⚠ In ${bad.length} meal ki costing plate rate se 3 guna se zyada hai, entry check karein: ` +
+        bad.slice(0, 3).map(r => `${r.menu_date} ${String(r.meal_period).replace("_", " ")} ${rs(r.cost_per_plate)}/plate (kul ${rs(r.food_cost)})`).join("; ") : "") +
+      `\n(Costing = us meal ki requisition se issue hua saman ÷ log.)`;
+  }
+  if (tool === "consumption") {
+    const weeks = rows[0]?.weeks;
+    const total = rows.reduce((s, r) => s + Number(r.value_per_week ?? 0), 0);
+    return `Average weekly consumption (store se issue, ${range.label}, ${weeks} hafte):\n` +
+      rows.slice(0, 12).map((r, i) => `${i + 1}. ${r.item_name}: ${Number(r.per_week)} ${r.unit ?? ""}/hafta (${rs(r.value_per_week)}/hafta)`).join("\n") +
+      (rows.length > 1 ? `\nIn ${rows.length} item ka kul: ~${rs(total)} har hafte` : "");
+  }
+  if (tool === "item_price") {
+    const byItem = new Map<string, { q: number; v: number; u: string }>();
+    for (const r of rows) {
+      const k = `${r.item_name}|${r.unit ?? ""}`;
+      const x = byItem.get(k) ?? { q: 0, v: 0, u: r.unit ?? "" };
+      x.q += Number(r.quantity); x.v += Number(r.quantity) * Number(r.avg_rate);
+      byItem.set(k, x);
+    }
+    return `Average kharid rate (${range.label}):\n` +
+      [...byItem].slice(0, 5).map(([k, x]) => `• ${k.split("|")[0]}: ${rs(Math.round(x.v * 100 / x.q) / 100)}/${x.u} (kul ${Math.round(x.q * 100) / 100} ${x.u})`).join("\n") +
+      `\n\nVendor-wise:\n` + rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.item_name} — ${r.vendor}: avg ${rs(r.avg_rate)}/${r.unit ?? ""}` +
+        (Number(r.min_rate) !== Number(r.max_rate) ? ` (${rs(r.min_rate)} se ${rs(r.max_rate)})` : "") + `, ${Number(r.quantity)} ${r.unit ?? ""}, ${r.bills} bill`).join("\n");
+  }
+  if (tool === "approval_time") {
+    const t = (m: unknown) => { const n = Number(m); return n < 60 ? `${n} min` : `${Math.floor(n / 60)} ghante${n % 60 ? ` ${n % 60} min` : ""}`; };
+    return `Approval mein lagne wala time (${range.label}):\n` +
+      rows.map((r, i) => `${i + 1}. ${r.step}: aam taur par ${t(r.median_min)}, average ${t(r.avg_min)} (${r.entries} entry, sabse lamba ${t(r.slowest_min)})`).join("\n") +
+      `\n(\"Aam taur par\" = beech wala samay (median); kuch bahut late entries average ko badha deti hain. Requisition aksar ek din pehle banti hai, isliye ye samay raat bhi gin leta hai.)`;
+  }
+  if (tool === "stock_timing") {
+    const total = rows.reduce((s, r) => s + Number(r.entries), 0);
+    const hour = (r: any) => Number(String(r.hour_slot).slice(0, 2));
+    const top = [...rows].sort((a, b) => b.entries - a.entries).slice(0, 4);
+    const sumIf = (f: (r: any) => boolean, k: string) => rows.filter(f).reduce((s, r) => s + Number(r[k]), 0);
+    const late = sumIf(r => hour(r) >= 21 || hour(r) < 6, "entries");
+    const buyAfterNoon = sumIf(r => hour(r) >= 12, "purchase_in"), buy = sumIf(() => true, "purchase_in");
+    const tips = [
+      late ? `Raat 9 baje ke baad ${late} entry hui (${Math.round(late * 100 / total)}%). Din ka stock usi din shaam tak band karein, warna agle din ka hisaab galat dikhta hai.` : "",
+      buy && buyAfterNoon * 2 > buy ? `Kharid ki ${Math.round(buyAfterNoon * 100 / buy)}% entry dopahar 12 ke baad hui. Saman aate hi (subah) bill chadhayein, taaki lunch ki requisition ke waqt stock sahi ho.` : "",
+      `Ek fixed time rakhein: subah kharid entry, har meal se pehle issue, aur shaam ko ek baar stock check.`,
+    ].filter(Boolean);
+    return `Stock update ka samay (${range.label}, kul ${total} entry):\nSabse zyada entry:\n` +
+      top.map((r, i) => `${i + 1}. ${r.hour_slot}: ${r.entries} entry (kharid ${r.purchase_in}, issue ${r.issue_out}, wapsi ${r.returns}, audit ${r.audit_manual})`).join("\n") +
+      `\n\nSudhaar ke liye:\n` + tips.map(t => `• ${t}`).join("\n");
+  }
+  if (tool === "issue_check") {
+    const n = (v: unknown) => Number(v);
+    const up = rows.filter(r => n(r.change_pct) >= 25 && n(r.extra_value) > 0);
+    return `Store issue: 100 logon par kitna nikla, ${range.label} vs usse pehle ka utna hi samay:\n` +
+      (up.length ? `Zyada nikla (pehle check karein):\n` + up.slice(0, 8).map((r, i) => `${i + 1}. ${r.item_name}: ${n(r.now_per_100)} ${r.unit ?? ""} vs pehle ${n(r.before_per_100)} (+${r.change_pct}%), ` +
+          `pehle ke hisaab se ~${rs(r.extra_value)} ka zyada`).join("\n")
+        : "Koi item pehle se 25% se zyada nahi nikla.") +
+      `\n\nYe galti ho sakti hai (galat quantity / unit) ya menu badalne se bhi ho sakta hai. Upar wale items ki requisition kholkar dekhein.` +
+      `\n(Log = menu ka actual headcount; sirf wo item jo dono samay mein nikle.)`;
+  }
   if (tool === "purchases") {
     const total = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
     const nBills = rows.reduce((s, r) => s + Number(r.bills ?? 0), 0);
@@ -514,6 +636,8 @@ Deno.serve(async (req) => {
   } catch (e) {
     return json({ ok: false, error: "Abhi AI jawab nahi de pa raha, thodi der baad poochhein.", detail: String(e) }, 503);
   }
+  // The average-price report only when "average" is actually said.
+  if (choice.tool === "item_price" && !/\b(avg|average|averge|avrage|ausat|aust|ausatan)\b/i.test(`${history.join(" ")} ${question}`)) choice.tool = "vendor_rates";
   // A report name the model made up ("stock", "requisitions") means: some other app question.
   const tool = (!choice.tool || choice.tool === "none" ? null : choice.tool in TOOLS ? choice.tool : "query") as ToolName | null;
   choice.days = choice.days != null && Number(choice.days) > 0 ? Math.min(365, Math.round(Number(choice.days))) : null;
@@ -528,6 +652,8 @@ Deno.serve(async (req) => {
   choice.date = when.date;
   choice.month = when.month;
   if (choice.date || choice.month) choice.days = null;
+  // "Is month store keeper ne sahi nikala?" with no time said: this month.
+  if (tool === "issue_check" && !choice.date && !choice.month && !choice.days) choice.month = day.slice(0, 7);
 
   // Small models sometimes put a placeholder in "item"/"dish"; only real names narrow a report.
   const clean = (v: unknown) => {
@@ -535,7 +661,7 @@ Deno.serve(async (req) => {
     return s.length >= 2 && !/^(none|null|item|items|vendor|dish|dishes|rate|sabji|sabzi|food|khana|sabse.*|kitna|kikla|nikla|zyada|jyada|wastage|kis|konsa|kaunsa)$/i.test(s) ? s : null;
   };
   const item = clean(choice.item);
-  choice.item = tool === "vendor_rates" && item ? (HINDI_ITEM[item.toLowerCase().replace(/\s+/g, "_")] ?? item) : null;
+  choice.item = (tool === "vendor_rates" || tool === "item_price" || tool === "consumption") && item ? (HINDI_ITEM[item.toLowerCase().replace(/\s+/g, "_")] ?? item) : null;
   choice.dish = tool === "wastage" ? clean(choice.dish) : null;
 
   let answer = "", rows: any[] = [], sql: string | null = null, guess = false;
@@ -553,6 +679,10 @@ Deno.serve(async (req) => {
       "• Wastage: \"is mahine sabse zyada wastage kis dish mein?\", \"toor dal ka wastage october mein?\"\n" +
       "• Rate: \"kis kis item ka rate badha?\", \"onion ka purana aur naya rate, kaunsa vendor?\"\n" +
       "• Munafa: \"november mein sabse profitable menu?\", \"kis meal mein ghata hua?\"\n" +
+      "• Costing: \"sabse zyada / kam costing wala menu?\", \"costing wise accha menu?\"\n" +
+      "• Khapat aur bhav: \"average weekly consumption?\", \"toor dal ki is month average purchase price?\", \"total purchase kitni hui?\"\n" +
+      "• Samay: \"approval ka average time?\", \"stock kis time update hota hai?\"\n" +
+      "• Store check: \"pichhle mahine se milaake batao store keeper ne sahi nikala?\"\n" +
       "• Store: \"store keeper ne kya saman kam diya, kis din?\"\n" +
       "• Headcount: \"actual aur company final count mein kitna antar?\"\n" +
       "• Bill/payment: \"kis vendor ka bill nahi aaya?\", \"kisko paisa dena baaki hai?\"\n" +
@@ -595,20 +725,21 @@ Deno.serve(async (req) => {
 
   // 1. A fixed report.
   const t = TOOLS[tool];
-  const range = rangeFor(choice, choice.dish ? 180 : 30);
+  const range = rangeFor(choice, choice.dish ? 180 : tool === "consumption" ? 28 : 30);
   const { data, error } = await user.rpc(t.rpc, t.args(choice, canteenId, range) as any);
   if (error) return json({ ok: false, error: error.message }, 400);
   rows = (data as any[]) ?? [];
   if (!rows.length && (choice.item || choice.dish)) {
-    answer = `"${choice.item ?? choice.dish}" naam se ${tool === "wastage" ? range.label : `pichhle ${choice.days ?? 60} din`} mein koi entry nahi mili. App mein jo naam likha hota hai, wo likh kar poochhein.`;
+    answer = `"${choice.item ?? choice.dish}" naam se ${tool === "vendor_rates" ? `pichhle ${choice.days ?? 60} din` : range.label} mein koi entry nahi mili. App mein jo naam likha hota hai, wo likh kar poochhein.`;
     return finish();
   }
   answer = plain(tool, rows, range);
   if (tool === "menu_profit") rows = [...rows.slice(0, 5), ...rows.slice(-3).filter(r => Number(r.profit) < 0)];
+  else if (tool === "menu_cost") rows = [...rows.slice(0, 5), ...rows.slice(-5)];
   else rows = rows.slice(0, 40); // the table under the answer stays short
   // The purchases list speaks for itself; a one-line summary of it was once
   // wrong (it gave Cucumber's 2483 kg as Tomato's).
-  if (rows.length && tool !== "purchases") {
+  if (rows.length && !["purchases", "menu_cost", "stock_timing", "approval_time", "issue_check"].includes(tool)) {
     try {
       const r = await ask(engines, WRITER, `QUESTION: ${asked}\nLIST:\n${answer}`, false);
       const line = r.text.split("\n").map(l => l.trim()).filter(l => l && !/^\d+[.)]/.test(l) && !l.startsWith("•"))[0] ?? "";
