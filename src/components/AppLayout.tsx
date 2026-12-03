@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { LogOut } from "lucide-react";
 import { toast } from "sonner";
 import UnitSwitcher from "@/components/UnitSwitcher";
+import Poochho from "@/components/Poochho";
 import { usePageViewLog } from "@/hooks/usePageViewLog";
 
 interface AppLayoutProps {
@@ -46,6 +47,7 @@ export default function AppLayout({ children, title }: AppLayoutProps) {
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <UnitSwitcher />
+            <Poochho />
             <NotificationBell />
             <Button
               type="button"
