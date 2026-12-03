@@ -1,15 +1,19 @@
-// "SLP AI Bot" (code name poochho): a manager's question in Hinglish -> one fixed, read-only
-// database question -> a short answer.
+// "SLP AI Bot" (code name poochho): a manager's question in Hinglish -> an
+// answer from the app's own data.
 //
 // Who answers: Qwen on our own laptop (Ollama, reached through a Cloudflare
 // tunnel the laptop registers here every few minutes). When the laptop is off
 // or slow, the free Google key answers instead, and the paid key only if that
 // is used up too.
 //
-// The model never touches the database and never makes up numbers: it only
-// chooses which of the TOOLS below fits the question, and then words the rows
-// that tool returned. The tool runs with the manager's own login, so the
-// usual site access checks apply.
+// Two kinds of answer:
+// 1. The everyday questions (wastage, rates, payments) go to fixed reports.
+//    The model only picks the report; the list of numbers is built here from
+//    the rows, so it is always exact, and the model adds one sentence.
+// 2. Anything else: the model writes one read-only SELECT, which runs with the
+//    manager's own login (row-level security shows only what the app already
+//    shows them) inside a read-only transaction. That answer is marked as
+//    "andaza" and its rows are shown under it.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const cors = {
@@ -19,11 +23,14 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
+type Args = { tool?: string; days?: number | null; month?: string | null; item?: string | null; dish?: string | null };
+type Range = { from: string; to: string; label: string };
+
 const TOOLS = {
-  wastage_by_dish: {
-    say: "dish-wise wastage in kg (which dish wastes most food)",
-    rpc: "poochho_wastage_by_dish",
-    args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_days: a.days ?? 30 }),
+  wastage: {
+    say: "food wastage in kg: which dish wastes most, or how much ONE named dish wasted (set dish), for a month or a number of days",
+    rpc: "poochho_wastage",
+    args: (a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to, p_dish: a.dish ?? null }),
   },
   rate_changes: {
     say: "which items (no single item named) got costlier or cheaper: latest bill rate vs the earlier rate (kis kis item ka rate badha / kya mehnga hua)",
@@ -31,7 +38,7 @@ const TOOLS = {
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_days: a.days ?? 60 }),
   },
   vendor_rates: {
-    say: "anything about the rate of ONE named item: its current and previous rate, how much it rose, which vendor gives it at what price (e.g. 'paneer ka rate', 'onion ka pichla aur naya rate', 'tomato ka rate kitna badha')",
+    say: "anything about the rate of ONE named purchased item: its current and previous rate, how much it rose, which vendor gives it at what price",
     rpc: "poochho_item_rates",
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_item: a.item ?? null, p_days: a.days ?? 60 }),
   },
@@ -41,7 +48,7 @@ const TOOLS = {
     args: (_a: Args, cid: string) => ({ p_canteen_id: cid }),
   },
 } as const;
-type ToolName = keyof typeof TOOLS;
+type ToolName = keyof typeof TOOLS | "query";
 
 // The model often passes the Hindi name on; bills here are written in English.
 const HINDI_ITEM: Record<string, string> = {
@@ -55,22 +62,109 @@ const HINDI_ITEM: Record<string, string> = {
   gajar: "Carrot", palak: "Palak", methi: "Methi", lauki: "Lauki", kaddu: "Pumpkin",
   anda: "Egg", ande: "Egg", besan: "Besan", maida: "Maida", sooji: "Suji", suji: "Suji",
 };
-type Args = { tool?: string; days?: number; item?: string | null };
 
-const ROUTER = `You route questions from an Indian canteen manager (Hinglish, Hindi or English) to ONE database report.
+const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10); // India date
+
+const ROUTER = `Pick the ONE report that answers an Indian canteen manager's question (Hinglish, Hindi or English, often misspelt).
 Reports:
-${Object.entries(TOOLS).map(([k, t]) => `- ${k}: ${t.say}`).join("\n")}
-- none: anything else (greetings, recipes, questions no report answers)
-Spelling is often wrong ("tate" = rate, "wastej" = wastage). "kis kis item ke rate bade" = rate_changes. If ONE item is named, it is always vendor_rates.
+- wastage: food wasted (wastage, fenka, bacha khana), overall or for one dish
+- rate_changes: which items got costlier/cheaper, with NO single item named
+- vendor_rates: the rate/price of ONE named purchased item, its old and new rate, which vendor
+- payment_due: money owed to vendors, unpaid bills, udhaar
+- query: any other question about this canteen's data in the app: stock, store, requisitions, issue, purchases total, headcount, plates, meals, staff, attendance, late, budget, menu
+- none: greetings, recipes, general knowledge
 
-Reply with JSON only: {"tool": "<name>", "days": <number or null>, "item": "<item name in English or null>"}
-item: only when the question itself names one item, written the way an English bill would (pyaz -> Onion, aloo -> Potato, tel -> Oil). If no single item is named, item is null.
-days: "aaj"=1, "is hafte"/"7 din"=7, "is mahine"/"mahina"=30, "3 mahine"=90; null if not said.`;
+Reply with JSON only: {"tool": "...", "dish": "...", "item": "...", "days": ...}
+dish = the dish named for wastage, else null. item = the purchased item named for vendor_rates, in English as on a bill, else null. days = number of days if said ("aaj" 1, "7 din" 7), else null.
+
+Examples:
+"rajma mein kitna wastage hua" -> {"tool":"wastage","dish":"rajma","item":null,"days":null}
+"sabse zyada khana kis dish ka fenka" -> {"tool":"wastage","dish":null,"item":null,"days":null}
+"kitna nikla wastage chole ka" -> {"tool":"wastage","dish":"chole","item":null,"days":null}
+"is hafte sabse jyada wastage kis dish mein" -> {"tool":"wastage","dish":null,"item":null,"days":7}
+"kya kya mehnga hua" -> {"tool":"rate_changes","dish":null,"item":null,"days":null}
+"kis kis item ke rate bade" -> {"tool":"rate_changes","dish":null,"item":null,"days":null}
+"paneer ka purana aur naya rate" -> {"tool":"vendor_rates","dish":null,"item":"Paneer","days":null}
+"lahsun kis vendor se sasta" -> {"tool":"vendor_rates","dish":null,"item":"Garlic","days":null}
+"kisko paisa dena baaki hai" -> {"tool":"payment_due","dish":null,"item":null,"days":null}
+"store mein besan kitna hai" -> {"tool":"query","dish":null,"item":null,"days":null}
+"parso dinner mein kitne log aaye" -> {"tool":"query","dish":null,"item":null,"days":null}
+"good morning" -> {"tool":"none","dish":null,"item":null,"days":null}
+
+If an EARLIER question is given and the new one only adds a time, dish or item ("aur december mein?", "aur aloo ka?"), keep the earlier report and its dish/item unless a new one is named.`;
 
 const WRITER = `You are "SLP AI Bot", the helper inside SLP Canteen Hub. The manager already sees the LIST.
 Reply with ONE plain Hinglish sentence (Roman script) telling the manager what to notice. It is a sentence, not a list line: never start with a number.
-Examples: "Sabse zyada wastage Toor Dal mein hua, 168.5 kg." / "Onion Maa Annapurna se ₹18 se badh kar ₹32 ho gaya." / "Sambhar M. ka rate ₹65 se ₹600 hua, bill ek baar check karein."
+Examples: "Sabse zyada wastage Toor Dal mein hua, 168.5 kg." / "Onion Maa Annapurna se ₹18 se badh kar ₹32 ho gaya." / "October mein Toor Dal ka wastage sabse zyada tha, 401 kg."
 Copy numbers exactly from the LIST; never add new numbers.`;
+
+const SCHEMA = `PostgreSQL tables (schema public). Money is ₹, wastage is kg.
+- canteens(id, name)
+- menu_plans(id, canteen_id, menu_date date, meal_period: breakfast|lunch|dinner|evening_snacks|night_snacks, expected_headcount int, actual_headcount int, company_punch_count int)
+- menu_plan_items(id, menu_plan_id -> menu_plans.id, dish_name, planned_qty, produced_qty, unit, wastage_qty)
+- menu_unit_wastage(menu_plan_item_id -> menu_plan_items.id, canteen_id, unit_no, quantity) -- newer per-unit wastage; a dish's wastage = sum of these rows when it has any, else menu_plan_items.wastage_qty
+- suppliers(id, name) -- vendors
+- purchases(id, canteen_id, supplier_id -> suppliers.id, created_at timestamptz (bill date), status ('confirmed' = real bill), total_amount, payment_status ('unpaid'|'paid'), bill_status ('pending'|'received'), is_opening bool (opening stock entry, not a purchase))
+- purchase_items(purchase_id -> purchases.id, item_name, quantity, unit, rate, total, ingredient_id -> ingredients.id)
+- ingredients(id, canteen_id, name, category, unit, current_stock, minimum_stock, reorder_level, cost_per_unit, archived_at (null = in use))
+- stock_ledger(ingredient_id -> ingredients.id, canteen_id, change_qty (+ in, - out), balance_after, reference_type ('purchase'|'issue'|'return'|'audit'|'manual'|...), value, service_date date, created_at)
+- requisitions(id, canteen_id, req_no, req_date date, meal_period, status ('pending'|'approved'|'issued'|'rejected'|'cancelled'), is_extra bool, expected_headcount)
+- requisition_items(requisition_id -> requisitions.id, ingredient_id -> ingredients.id, requested_qty, approved_qty, issued_qty, unit, rate, issued_value)
+- kitchen_returns(canteen_id, ingredient_id -> ingredients.id, qty, unit, reason, created_at)
+- staff(id, canteen_id, name, role, active bool)
+- attendance(staff_id -> staff.id, canteen_id, date, status, check_in timestamptz, check_out timestamptz, late_min int, early_leave_min int)
+- site_budgets(canteen_id, budget_month date, food_budget, purchase_budget)`;
+
+const SQL_WRITER = (cid: string, day: string) => {
+  const yday = new Date(Date.parse(day) - 86400_000).toISOString().slice(0, 10);
+  const dow = (new Date(Date.parse(day)).getUTCDay() + 6) % 7; // 0 = Monday
+  const week = new Date(Date.parse(day) - dow * 86400_000).toISOString().slice(0, 10);
+  return `Write ONE PostgreSQL SELECT that answers the manager's question from these tables.
+Today is ${day}. "kal" (yesterday) is ${yday}. "aaj" is ${day}. "is hafte" (this week) is ${week} to ${day}.
+${SCHEMA}
+Rules:
+- Only this canteen: every table with canteen_id gets canteen_id = '${cid}'.
+- Stock in the store NOW is ingredients.current_stock (not stock_ledger).
+- Money spent on purchases is purchases.total_amount, only status = 'confirmed' and is_opening is not true; the bill date is purchases.created_at::date.
+- People who ate = menu_plans.actual_headcount (expected_headcount if that is null), per menu_date and meal_period.
+- "kitne requisition" = count of requisitions rows; quantities are in requisition_items.
+- Item names (atta, oil, paneer...) are ingredients.name: join requisition_items / stock_ledger / kitchen_returns to ingredients on ingredient_id. Issued amount is requisition_items.issued_qty.
+- Names: ILIKE '%word%'. Use only the columns listed. Readable column names, round to 2 decimals, at most 20 rows.
+- Plain SELECT/WITH only: no semicolon, no INSERT/UPDATE/DELETE.
+Examples:
+Q: store mein chawal kitna hai
+{"sql": "SELECT name, current_stock, unit FROM ingredients WHERE canteen_id = '${cid}' AND name ILIKE '%rice%' AND archived_at IS NULL"}
+Q: kal kitne requisition issue hue
+{"sql": "SELECT count(*) AS requisitions FROM requisitions WHERE canteen_id = '${cid}' AND req_date = '${yday}' AND status = 'issued'"}
+Q: october mein kis vendor se kitne ka saman aaya
+{"sql": "SELECT s.name AS vendor, round(sum(p.total_amount), 2) AS amount FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.canteen_id = '${cid}' AND p.status = 'confirmed' AND p.is_opening IS NOT TRUE AND p.created_at::date BETWEEN '2026-10-01' AND '2026-10-31' GROUP BY s.name ORDER BY amount DESC LIMIT 20"}
+Q: aaj breakfast mein kitne log aaye
+{"sql": "SELECT meal_period, coalesce(actual_headcount, expected_headcount) AS people FROM menu_plans WHERE canteen_id = '${cid}' AND menu_date = '${day}' AND meal_period = 'breakfast'"}
+Reply with JSON only: {"sql": "<the query>"}`;
+};
+
+const QUERY_WRITER = `You are "SLP AI Bot". Answer the manager's QUESTION in 1-4 short lines of simple Hinglish (Roman script), using ONLY the DATA rows (they came from the app's database).
+Copy numbers exactly. If DATA is empty, say the app has no entries for this.`;
+
+// Functions and keywords a generated query may call with "(".
+const OK_CALLS = new Set(("sum count avg min max round coalesce nullif greatest least date_trunc to_char extract date_part lower upper " +
+  "initcap btrim trim length replace concat abs ceil floor string_agg array_agg jsonb_agg bool_or bool_and now current_date age " +
+  "make_interval in exists over filter any all cast case when then else partition row_number rank dense_rank lag lead " +
+  "first_value last_value interval numeric int integer date text substring split_part position left right not and or as on from " +
+  "select where values distinct by is like ilike between join union lateral with generate_series to_date mod").split(" "));
+const BLOCKED_TABLES = /\b(api_keys|user_roles|action_logs|user_sites|notifications|poochho_engine|poochho_log)\b/i;
+
+function checkSql(sql: string): string | null {
+  const s = sql.trim().replace(/;\s*$/, "");
+  if (!/^(select|with)\s/i.test(s)) return "Only a SELECT";
+  if (s.includes(";")) return "One statement only";
+  if (BLOCKED_TABLES.test(s)) return "That table is not for the bot";
+  for (const m of s.matchAll(/([a-z_][a-z0-9_.]*)\s*\(/gi)) {
+    const name = m[1].toLowerCase();
+    if (!OK_CALLS.has(name)) return `Function ${name}() is not allowed`;
+  }
+  return null;
+}
 
 type Engine = { name: string; chat: (system: string, user: string, asJson: boolean) => Promise<string> };
 
@@ -93,7 +187,7 @@ function ollama(url: string, model: string, token: string): Engine {
           body: JSON.stringify({
             model, stream: false, think: false,
             ...(asJson ? { format: "json" } : {}),
-            options: { temperature: 0, num_ctx: 4096 },
+            options: { temperature: 0, num_ctx: 8192 },
             messages: [{ role: "system", content: system }, { role: "user", content: user }],
           }),
         });
@@ -159,18 +253,60 @@ async function ask(engines: Engine[], system: string, user: string, asJson: bool
   throw new Error(last);
 }
 
-/** Wording for when no model answers: the rows themselves, readable. */
-function plain(tool: ToolName, rows: any[]): string {
+const parseJson = (text: string) => { try { return JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] ?? "{}"); } catch { return {}; } };
+
+const MONTH_WORDS: [RegExp, number][] = [
+  // "mai" is left out on purpose: in Hinglish it means "in" ("october mai").
+  [/\bjan(uary|vari)?\b/i, 1], [/\bfeb(ruary|ruari)?\b/i, 2], [/\bmarch\b/i, 3], [/\bapr(il)?\b/i, 4],
+  [/\bmay\b/i, 5], [/\bjune?\b/i, 6], [/\bjul(y|ai)?\b/i, 7], [/\baug(ust)?\b/i, 8],
+  [/\bsep(t|tember)?\b/i, 9], [/\boct(ober)?\b|\baktubar\b/i, 10], [/\bnov(ember)?\b/i, 11], [/\bdec(ember)?\b|\bdisambar\b/i, 12],
+];
+/** A month named in the question, as YYYY-MM: the latest one not after today. */
+function monthIn(q: string, day: string): string | null {
+  const y = Number(day.slice(0, 4)), m = Number(day.slice(5, 7));
+  const fmt = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, "0")}`;
+  if (/(is|iss|this)\s*(mahine|month)/i.test(q)) return fmt(y, m);
+  if (/(pichh?le|pichh?la|last|previous)\s*(mahine|mahina|month)/i.test(q)) return m === 1 ? fmt(y - 1, 12) : fmt(y, m - 1);
+  for (const [re, mm] of MONTH_WORDS) if (re.test(q)) return mm <= m ? fmt(y, mm) : fmt(y - 1, mm);
+  return null;
+}
+
+/** The period a question is about: a named month, the last N days, or a default. */
+function rangeFor(a: Args, defDays: number): Range {
+  const day = today();
+  const m = String(a.month ?? "").match(/^(\d{4})-(\d{2})$/);
+  if (m) {
+    const y = Number(m[1]), mo = Number(m[2]);
+    const last = new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+    const label = new Date(Date.UTC(y, mo - 1, 1)).toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+    return { from: `${m[1]}-${m[2]}-01`, to: last < day ? last : day, label };
+  }
+  const days = a.days ?? defDays;
+  const from = new Date(Date.parse(day) - days * 86400_000).toISOString().slice(0, 10);
+  return { from, to: day, label: days === 1 ? "aaj" : `pichhle ${days} din` };
+}
+
+const rs = (v: unknown) => `₹${Number(v).toLocaleString("en-IN")}`;
+
+/** The answer's list, built from the rows so its numbers are exact. */
+function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
   if (!rows.length) return "Is cheez ki abhi app mein koi entry nahi hai.";
-  const kg = (v: unknown) => `${Number(v)}`;
-  const rs = (v: unknown) => `₹${Number(v).toLocaleString("en-IN")}`;
-  if (tool === "wastage_by_dish")
-    return "Sabse zyada wastage:\n" + rows.slice(0, 5).map((r, i) => `${i + 1}. ${r.dish_name}: ${kg(r.wasted_kg)} kg (${r.times_served} baar bana)`).join("\n");
+  if (tool === "wastage") {
+    if (rows[0].period) {
+      const dishes = new Set(rows.map(r => r.dish_name));
+      const total = Math.round(rows.reduce((s, r) => s + Number(r.wasted_kg), 0) * 100) / 100;
+      return `${[...dishes].join(" + ")} ka wastage (${range.label}):\n` +
+        rows.map(r => `• ${r.period}${dishes.size > 1 ? ` — ${r.dish_name}` : ""}: ${Number(r.wasted_kg)} kg (${r.times_served} baar bana)`).join("\n") +
+        (rows.length > 1 ? `\nKul: ${total} kg` : "");
+    }
+    return `Sabse zyada wastage (${range.label}):\n` +
+      rows.slice(0, 5).map((r, i) => `${i + 1}. ${r.dish_name}: ${Number(r.wasted_kg)} kg (${r.times_served} baar bana)`).join("\n");
+  }
   if (tool === "rate_changes")
     return "Rate mein badlav (purana average → latest bill):\n" + rows.slice(0, 8).map((r, i) =>
       `${i + 1}. ${r.item_name} (${r.vendor}): ${rs(r.old_avg_rate)} → ${rs(r.latest_rate)}${r.unit ? `/${r.unit}` : ""} (${Number(r.change_pct) > 0 ? "+" : ""}${r.change_pct}%)`).join("\n");
   if (tool === "payment_due")
-    return "Baaki payment:\n" + rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.vendor}: ${rs(r.amount_due)} (${r.bills} bill, sabse purana ${r.oldest_bill})`).join("\n");
+    return "Baaki payment (app mein jo bill 'unpaid' hain):\n" + rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.vendor}: ${rs(r.amount_due)} (${r.bills} bill, sabse purana ${r.oldest_bill})`).join("\n");
   return rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.item_name} — ${r.vendor}: ` +
     (r.previous_rate != null
       ? `pehle ${rs(r.previous_rate)} (${r.previous_date} tak), ab ${rs(r.last_rate)}/${r.unit ?? ""} (${r.last_date})`
@@ -208,8 +344,10 @@ Deno.serve(async (req) => {
 
   const question = String(body?.question ?? "").trim().slice(0, 400);
   const canteenId = String(body?.canteen_id ?? "");
+  const history: string[] = (Array.isArray(body?.history) ? body.history : []).map((h: unknown) => String(h).slice(0, 300)).slice(-2);
   if (!question || !/^[0-9a-f-]{36}$/i.test(canteenId)) return json({ ok: false, error: "Sawal aur site chahiye" }, 400);
   const started = Date.now();
+  const day = today();
 
   // Engines in order: laptop (if it checked in within 10 min), free key, paid key.
   const engines: Engine[] = [];
@@ -221,55 +359,100 @@ Deno.serve(async (req) => {
   if (freeKey) engines.push(gemini(freeKey, "gemini-free"));
   if (paidKey) engines.push(gemini(paidKey, "gemini-paid"));
 
+  const asked = history.length ? `EARLIER: ${history.join(" | ")}\nNOW: ${question}` : question;
+
   // 1. Which report?
   let choice: Args = {};
-  let routedBy = "";
+  let engine = "";
   try {
-    const r = await ask(engines, ROUTER, question, true);
-    routedBy = r.engine;
-    choice = JSON.parse(r.text.match(/\{[\s\S]*\}/)?.[0] ?? "{}");
+    const r = await ask(engines, ROUTER, asked, true);
+    engine = r.engine;
+    choice = parseJson(r.text);
   } catch (e) {
     return json({ ok: false, error: "Abhi AI jawab nahi de pa raha, thodi der baad poochhein.", detail: String(e) }, 503);
   }
-  const tool = (choice.tool && choice.tool in TOOLS ? choice.tool : null) as ToolName | null;
-  if (choice.days != null) choice.days = Math.max(1, Math.min(365, Math.round(Number(choice.days)) || 30));
+  // A report name the model made up ("stock", "requisitions") means: some other app question.
+  const tool = (!choice.tool || choice.tool === "none" ? null : choice.tool in TOOLS ? choice.tool : "query") as ToolName | null;
+  choice.days = choice.days != null && Number(choice.days) > 0 ? Math.min(365, Math.round(Number(choice.days))) : null;
+  // The month is read from the words, not left to the model.
+  choice.month = monthIn(question, day);
+  if (choice.month) choice.days = null;
 
-  // Small models sometimes put a placeholder in "item" ("none", "vendor"); only a real item narrows rates.
-  const item = String(choice.item ?? "").trim();
-  choice.item = tool === "vendor_rates" && item.length >= 2 && !/^(none|null|item|items|vendor|dish|rate|sabji|sabzi)$/i.test(item)
-    ? (HINDI_ITEM[item.toLowerCase().replace(/\s+/g, "_")] ?? item) : null;
+  // Small models sometimes put a placeholder in "item"/"dish"; only real names narrow a report.
+  const clean = (v: unknown) => {
+    const s = String(v ?? "").trim();
+    return s.length >= 2 && !/^(none|null|item|items|vendor|dish|dishes|rate|sabji|sabzi|food|khana|sabse.*|kitna|kikla|nikla|zyada|jyada|wastage|kis|konsa|kaunsa)$/i.test(s) ? s : null;
+  };
+  const item = clean(choice.item);
+  choice.item = tool === "vendor_rates" && item ? (HINDI_ITEM[item.toLowerCase().replace(/\s+/g, "_")] ?? item) : null;
+  choice.dish = tool === "wastage" ? clean(choice.dish) : null;
 
-  let answer: string, rows: any[] = [], engine = routedBy;
+  let answer = "", rows: any[] = [], sql: string | null = null, guess = false;
+  const finish = async () => {
+    const ms = Date.now() - started;
+    await service.from("poochho_log").insert({
+      asked_by: who.user.id, canteen_id: canteenId, question, tool, tool_args: { ...choice, ...(sql ? { sql } : {}), ...(history.length ? { history } : {}) },
+      answer, engine, ms,
+    });
+    return json({ ok: true, answer, tool, rows, engine, ms, guess, sql });
+  };
+
   if (!tool) {
-    answer = "Abhi main ye bata sakta hoon: kis dish mein sabse zyada wastage, kis item ka rate badha, kisi item ka vendor-wise rate, aur kis vendor ka payment baaki hai. Inme se kuch poochhiye.";
-  } else {
-    const t = TOOLS[tool];
-    const { data, error } = await user.rpc(t.rpc, t.args(choice, canteenId) as any);
-    if (error) return json({ ok: false, error: error.message }, 400);
-    rows = (data as any[]) ?? [];
-    if (!rows.length && choice.item) {
-      // Say so plainly; a list of every other item only confuses.
-      answer = `"${choice.item}" naam se pichhle ${choice.days ?? 60} din mein koi confirmed bill nahi mila. Bill par jo naam likha hota hai, wo likh kar poochhein.`;
-      const ms = Date.now() - started;
-      await service.from("poochho_log").insert({ asked_by: who.user.id, canteen_id: canteenId, question, tool, tool_args: choice, answer, engine, ms });
-      return json({ ok: true, answer, tool, days: choice.days ?? null, rows, engine, ms });
-    }
-    // The list is built here from the rows, so its numbers are always exact;
-    // the model only adds one line on what stands out.
-    answer = plain(tool, rows);
-    if (rows.length) {
-      try {
-        const r = await ask(engines, WRITER, `QUESTION: ${question}\nLIST:\n${answer}`, false);
-        const line = r.text.split("\n").map(l => l.trim()).filter(l => l && !/^\d+[.)]/.test(l))[0] ?? "";
-        if (line) answer += `\n\n${line}`;
-        engine = r.engine;
-      } catch { /* the list alone is the answer */ }
-    }
+    answer = "Main app ke data ke sawal ka jawab deta hoon: wastage, rate, payment, stock, requisition, headcount, attendance... Inme se kuch poochhiye.";
+    return finish();
   }
 
-  const ms = Date.now() - started;
-  await service.from("poochho_log").insert({
-    asked_by: who.user.id, canteen_id: canteenId, question, tool, tool_args: choice, answer, engine, ms,
-  });
-  return json({ ok: true, answer, tool, days: choice.days ?? null, rows, engine, ms });
+  if (tool === "query") {
+    // 2. Anything else: one read-only SELECT, written by the model, run as the manager.
+    guess = true;
+    let lastError = "";
+    for (let attempt = 0; attempt < 2 && sql === null; attempt++) {
+      let candidate = "";
+      try {
+        const prompt = lastError ? `${asked}\n\nYour previous query failed: ${lastError}\nWrite a corrected query.` : asked;
+        const r = await ask(engines, SQL_WRITER(canteenId, day), prompt, true);
+        candidate = String(parseJson(r.text).sql ?? "").trim();
+        engine = r.engine;
+      } catch (e) { lastError = String(e); break; }
+      const bad = checkSql(candidate);
+      if (bad) { lastError = bad; continue; }
+      const { data, error } = await user.rpc("poochho_sql", { p_sql: candidate }, { get: true });
+      if (error) { lastError = error.message; continue; }
+      sql = candidate;
+      rows = (data as any[]) ?? [];
+    }
+    if (sql === null) {
+      answer = "Ye sawal main abhi app ke data se nahi nikaal paya. Thoda alag shabdon mein poochhiye.";
+      console.warn("poochho query failed:", lastError);
+      return finish();
+    }
+    try {
+      const r = await ask(engines, QUERY_WRITER, `QUESTION: ${asked}\nDATA: ${JSON.stringify(rows.slice(0, 20))}`, false);
+      answer = r.text;
+    } catch {
+      answer = rows.length ? "Neeche app ka data dekhein." : "Is cheez ki app mein koi entry nahi mili.";
+    }
+    return finish();
+  }
+
+  // 1. A fixed report.
+  const t = TOOLS[tool];
+  const range = rangeFor(choice, choice.dish ? 180 : 30);
+  const { data, error } = await user.rpc(t.rpc, t.args(choice, canteenId, range) as any);
+  if (error) return json({ ok: false, error: error.message }, 400);
+  rows = (data as any[]) ?? [];
+  if (!rows.length && (choice.item || choice.dish)) {
+    answer = `"${choice.item ?? choice.dish}" naam se ${tool === "wastage" ? range.label : `pichhle ${choice.days ?? 60} din`} mein koi entry nahi mili. App mein jo naam likha hota hai, wo likh kar poochhein.`;
+    return finish();
+  }
+  answer = plain(tool, rows, range);
+  if (rows.length) {
+    try {
+      const r = await ask(engines, WRITER, `QUESTION: ${asked}\nLIST:\n${answer}`, false);
+      const line = r.text.split("\n").map(l => l.trim()).filter(l => l && !/^\d+[.)]/.test(l) && !l.startsWith("•"))[0] ?? "";
+      if (line) answer += `\n\n${line}`;
+      engine = r.engine;
+    } catch { /* the list alone is the answer */ }
+  }
+  return finish();
 });

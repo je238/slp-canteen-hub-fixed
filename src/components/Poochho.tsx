@@ -11,22 +11,23 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Loader2, MessageCircleQuestion, Send } from "lucide-react";
 
-type Turn = { q: string; a?: string; rows?: any[]; engine?: string; error?: string };
+type Turn = { q: string; a?: string; rows?: any[]; engine?: string; error?: string; guess?: boolean };
 
 const EXAMPLES = [
   "Is mahine sabse zyada wastage kis dish mein hua?",
   "Kis kis item ka rate badha?",
   "Tamatar kis vendor se kitne ka aaya?",
-  "Kis vendor ka payment baaki hai?",
+  "Toor dal ka wastage har mahine kitna hua?",
+  "Kal kitne requisition issue hue?",
 ];
 
 const COLS: Record<string, string> = {
   dish_name: "Dish", wasted_kg: "Wastage kg", times_served: "Kitni baar", avg_kg: "Avg kg",
   item_name: "Item", vendor: "Vendor", unit: "Unit", old_avg_rate: "Pehle", latest_rate: "Ab", change_pct: "Badlav %", latest_date: "Last bill", previous_rate: "Pichhla rate", previous_date: "Kab tak", last_rate: "Last rate", min_rate: "Kam", max_rate: "Zyada",
-  bills: "Bill", amount_due: "Baaki ₹", oldest_bill: "Purana bill", last_date: "Last date",
+  bills: "Bill", amount_due: "Baaki ₹", oldest_bill: "Purana bill", last_date: "Last date", period: "Mahina",
 };
 
-async function askPoochho(question: string, canteenId: string) {
+async function askPoochho(question: string, canteenId: string, history: string[]) {
   const { data: sess } = await supabase.auth.getSession();
   const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/poochho`, {
     method: "POST",
@@ -35,11 +36,11 @@ async function askPoochho(question: string, canteenId: string) {
       apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string,
       Authorization: `Bearer ${sess.session?.access_token ?? ""}`,
     },
-    body: JSON.stringify({ question, canteen_id: canteenId }),
+    body: JSON.stringify({ question, canteen_id: canteenId, history }),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok || !j.ok) throw new Error(j.error || `Error ${res.status}`);
-  return j as { answer: string; rows: any[]; engine: string };
+  return j as { answer: string; rows: any[]; engine: string; guess?: boolean };
 }
 
 export default function Poochho() {
@@ -58,8 +59,10 @@ export default function Poochho() {
     setBusy(true);
     setTurns(t => [...t, { q }]);
     try {
-      const r = await askPoochho(q, selectedCanteen);
-      setTurns(t => t.map((x, i) => (i === t.length - 1 ? { ...x, a: r.answer, rows: r.rows, engine: r.engine } : x)));
+      // The last two questions go along, so "october month me" follows on.
+      const history = turns.filter(t => t.a).slice(-2).map(t => t.q);
+      const r = await askPoochho(q, selectedCanteen, history);
+      setTurns(t => t.map((x, i) => (i === t.length - 1 ? { ...x, a: r.answer, rows: r.rows, engine: r.engine, guess: r.guess } : x)));
     } catch (e: any) {
       setTurns(t => t.map((x, i) => (i === t.length - 1 ? { ...x, error: e?.message || "Jawab nahi mila" } : x)));
     } finally {
@@ -99,6 +102,7 @@ export default function Poochho() {
               {t.error && <div className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{t.error}</div>}
               {t.a && (
                 <div className="mr-4 space-y-2 rounded-lg bg-muted px-3 py-2 text-sm">
+                  {t.guess && <p className="text-[11px] font-medium text-amber-700">Andaza: bot ne khud query likhi hai, neeche data check karein.</p>}
                   <p className="whitespace-pre-wrap">{t.a}</p>
                   {!!t.rows?.length && (
                     <details className="text-xs">
