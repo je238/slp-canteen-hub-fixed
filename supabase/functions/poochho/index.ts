@@ -47,6 +47,21 @@ const TOOLS = {
     rpc: "poochho_menu_profit",
     args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
   },
+  store_short: {
+    say: "what the store keeper did not give or cut from a requisition, on which day, and why",
+    rpc: "poochho_store_short",
+    args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
+  },
+  punch_diff: {
+    say: "gap between our actual headcount and the company's final (punch) count",
+    rpc: "poochho_punch_diff",
+    args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
+  },
+  bills_pending: {
+    say: "vendor invoices / bills not yet received",
+    rpc: "poochho_bills_pending",
+    args: (_a: Args, cid: string) => ({ p_canteen_id: cid }),
+  },
   payment_due: {
     say: "money still owed to vendors (unpaid bills)",
     rpc: "poochho_payment_due",
@@ -77,6 +92,9 @@ Reports:
 - vendor_rates: the rate/price of ONE named purchased item, its old and new rate, which vendor
 - payment_due: money owed to vendors, unpaid bills, udhaar
 - menu_profit: profit / munafa / margin / ghata (loss) of a menu or meal, which menu earned most or least
+- store_short: what the store / store keeper did NOT give, gave less, cut or cancelled from a requisition, and on which day
+- punch_diff: difference (antar) between our actual headcount and the company's final / punch count (Eicher final, client count)
+- bills_pending: vendor invoice / bill not received yet (bill nahi aaya, invoice pending)
 - query: any other question about this canteen's data in the app: stock, store, requisitions, issue, purchases total, headcount, plates, meals, staff, attendance, late, budget, menu
 - none: greetings, recipes, general knowledge
 
@@ -94,6 +112,9 @@ Examples:
 "lahsun kis vendor se sasta" -> {"tool":"vendor_rates","dish":null,"item":"Garlic","days":null}
 "sabse profitable menu konsa hai" -> {"tool":"menu_profit","dish":null,"item":null,"days":null}
 "kis meal mein ghata hua" -> {"tool":"menu_profit","dish":null,"item":null,"days":null}
+"store wale ne kya kam diya" -> {"tool":"store_short","dish":null,"item":null,"days":null}
+"actual aur company final count mein kitna fark" -> {"tool":"punch_diff","dish":null,"item":null,"days":null}
+"kis vendor ka bill abhi tak nahi aaya" -> {"tool":"bills_pending","dish":null,"item":null,"days":null}
 "kisko paisa dena baaki hai" -> {"tool":"payment_due","dish":null,"item":null,"days":null}
 "store mein besan kitna hai" -> {"tool":"query","dish":null,"item":null,"days":null}
 "parso dinner mein kitne log aaye" -> {"tool":"query","dish":null,"item":null,"days":null}
@@ -324,6 +345,28 @@ function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
       `\n\nKul ${rows.length} meal: kamai ${rs(inc)}, khana kharch ${rs(cost)}, munafa ${rs(inc - cost)} (${inc ? Math.round((inc - cost) * 1000 / inc) / 10 : 0}%)` +
       `\n(Kamai = log × plate rate. Kharch = us menu ki requisition se issue hua saman. Labour shamil nahi.)`;
   }
+  if (tool === "store_short") {
+    const meal = (m: string) => String(m ?? "").replace("_", " ");
+    return `Store ne jo saman kam diya / nahi diya (${range.label}), kul ${rows.length} entry:\n` +
+      rows.slice(0, 10).map((r, i) => `${i + 1}. ${r.req_date} ${meal(r.meal_period)} (Req #${r.req_no}): ${r.item_name} maanga ${Number(r.asked)}, diya ${Number(r.given)} ${r.unit ?? ""}` +
+        ` (${Number(r.not_given)} nahi diya)${r.reason ? ` — wajah: "${r.reason}"` : " — wajah nahi likhi"}`).join("\n") +
+      (rows.length > 10 ? `\n…aur ${rows.length - 10} entry neeche data mein.` : "");
+  }
+  if (tool === "punch_diff") {
+    const sum = (k: string) => rows.reduce((s, r) => s + Number(r[k] ?? 0), 0);
+    const d = sum("diff"), v = sum("diff_value");
+    return `Actual vs company final count (${range.label}), ${rows.length} meal jinme dono count bhare hain:\n` +
+      `Actual ${sum("actual").toLocaleString("en-IN")}, company final ${sum("company_final").toLocaleString("en-IN")}, ` +
+      `antar ${d > 0 ? "+" : ""}${d.toLocaleString("en-IN")} log (plate rate se ${v < 0 ? "-" : ""}${rs(Math.abs(v))})\n` +
+      `${d < 0 ? "Company ne hamari ginti se kam maana." : d > 0 ? "Company ne hamari ginti se zyada maana." : ""}\n\nSabse bada antar:\n` +
+      rows.filter(r => Number(r.diff) !== 0).slice(0, 6).map((r, i) => `${i + 1}. ${r.menu_date} ${String(r.meal_period).replace("_", " ")}: actual ${r.actual}, final ${r.company_final} (${Number(r.diff) > 0 ? "+" : ""}${r.diff}, ${rs(r.diff_value)})`).join("\n");
+  }
+  if (tool === "bills_pending") {
+    const total = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    return `Jin kharid ka bill/invoice abhi nahi aaya (app mein 'pending'): ${rows.length} bill, kul ${rs(total)}\n` +
+      rows.slice(0, 10).map((r, i) => `${i + 1}. ${r.vendor}: ${rs(r.amount)} (${r.bill_date}, ${r.days_waiting} din se)`).join("\n") +
+      (rows.length > 10 ? `\n…aur ${rows.length - 10} bill neeche data mein.` : "");
+  }
   if (tool === "payment_due")
     return "Baaki payment (app mein jo bill 'unpaid' hain):\n" + rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.vendor}: ${rs(r.amount_due)} (${r.bills} bill, sabse purana ${r.oldest_bill})`).join("\n");
   return rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.item_name} — ${r.vendor}: ` +
@@ -466,6 +509,7 @@ Deno.serve(async (req) => {
   }
   answer = plain(tool, rows, range);
   if (tool === "menu_profit") rows = [...rows.slice(0, 5), ...rows.slice(-3).filter(r => Number(r.profit) < 0)];
+  else rows = rows.slice(0, 40); // the table under the answer stays short
   if (rows.length) {
     try {
       const r = await ask(engines, WRITER, `QUESTION: ${asked}\nLIST:\n${answer}`, false);

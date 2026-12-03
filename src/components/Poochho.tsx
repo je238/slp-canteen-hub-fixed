@@ -20,6 +20,9 @@ const EXAMPLES = [
   "Toor dal ka wastage har mahine kitna hua?",
   "Kal kitne requisition issue hue?",
   "Pichhle mahine sabse profitable menu konsa tha?",
+  "Is mahine store ne kya saman kam diya?",
+  "Pichhle mahine actual aur company final count mein kitna antar?",
+  "Kis vendor ka bill abhi tak nahi aaya?",
 ];
 
 const COLS: Record<string, string> = {
@@ -27,6 +30,8 @@ const COLS: Record<string, string> = {
   item_name: "Item", vendor: "Vendor", unit: "Unit", old_avg_rate: "Pehle", latest_rate: "Ab", change_pct: "Badlav %", latest_date: "Last bill", previous_rate: "Pichhla rate", previous_date: "Kab tak", last_rate: "Last rate", min_rate: "Kam", max_rate: "Zyada",
   bills: "Bill", amount_due: "Baaki ₹", oldest_bill: "Purana bill", last_date: "Last date", period: "Mahina",
   menu_date: "Din", meal_period: "Meal", dishes: "Menu", people: "Log", plate_rate: "Plate ₹", income: "Kamai ₹", food_cost: "Kharch ₹", profit: "Munafa ₹", margin_pct: "Margin %",
+  req_date: "Din", req_no: "Req #", asked: "Maanga", given: "Diya", not_given: "Nahi diya", reason: "Wajah",
+  actual: "Actual", company_final: "Company final", diff: "Antar", diff_value: "Antar ₹", bill_date: "Kharid", amount: "₹", days_waiting: "Din se",
 };
 
 async function askPoochho(question: string, canteenId: string, history: string[]) {
