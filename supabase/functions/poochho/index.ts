@@ -42,6 +42,11 @@ const TOOLS = {
     rpc: "poochho_item_rates",
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_item: a.item ?? null, p_days: a.days ?? 60 }),
   },
+  menu_profit: {
+    say: "which menu / meal made the most or least profit (income from plates minus food cost)",
+    rpc: "poochho_menu_profit",
+    args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
+  },
   payment_due: {
     say: "money still owed to vendors (unpaid bills)",
     rpc: "poochho_payment_due",
@@ -71,6 +76,7 @@ Reports:
 - rate_changes: which items got costlier/cheaper, with NO single item named
 - vendor_rates: the rate/price of ONE named purchased item, its old and new rate, which vendor
 - payment_due: money owed to vendors, unpaid bills, udhaar
+- menu_profit: profit / munafa / margin / ghata (loss) of a menu or meal, which menu earned most or least
 - query: any other question about this canteen's data in the app: stock, store, requisitions, issue, purchases total, headcount, plates, meals, staff, attendance, late, budget, menu
 - none: greetings, recipes, general knowledge
 
@@ -86,6 +92,8 @@ Examples:
 "kis kis item ke rate bade" -> {"tool":"rate_changes","dish":null,"item":null,"days":null}
 "paneer ka purana aur naya rate" -> {"tool":"vendor_rates","dish":null,"item":"Paneer","days":null}
 "lahsun kis vendor se sasta" -> {"tool":"vendor_rates","dish":null,"item":"Garlic","days":null}
+"sabse profitable menu konsa hai" -> {"tool":"menu_profit","dish":null,"item":null,"days":null}
+"kis meal mein ghata hua" -> {"tool":"menu_profit","dish":null,"item":null,"days":null}
 "kisko paisa dena baaki hai" -> {"tool":"payment_due","dish":null,"item":null,"days":null}
 "store mein besan kitna hai" -> {"tool":"query","dish":null,"item":null,"days":null}
 "parso dinner mein kitne log aaye" -> {"tool":"query","dish":null,"item":null,"days":null}
@@ -115,12 +123,13 @@ const SCHEMA = `PostgreSQL tables (schema public). Money is ₹, wastage is kg.
 - attendance(staff_id -> staff.id, canteen_id, date, status, check_in timestamptz, check_out timestamptz, late_min int, early_leave_min int)
 - site_budgets(canteen_id, budget_month date, food_budget, purchase_budget)`;
 
-const SQL_WRITER = (cid: string, day: string) => {
+const SQL_WRITER = (cid: string, day: string, period = "") => {
   const yday = new Date(Date.parse(day) - 86400_000).toISOString().slice(0, 10);
   const dow = (new Date(Date.parse(day)).getUTCDay() + 6) % 7; // 0 = Monday
   const week = new Date(Date.parse(day) - dow * 86400_000).toISOString().slice(0, 10);
   return `Write ONE PostgreSQL SELECT that answers the manager's question from these tables.
-Today is ${day}. "kal" (yesterday) is ${yday}. "aaj" is ${day}. "is hafte" (this week) is ${week} to ${day}.
+Today is ${day}. "kal" (yesterday) is ${yday}. "aaj" is ${day}. "is hafte" (this week) is ${week} to ${day}.${period ? `
+This question is about ${period}: use exactly these dates.` : ""}
 ${SCHEMA}
 Rules:
 - Only this canteen: every table with canteen_id gets canteen_id = '${cid}'.
@@ -305,6 +314,16 @@ function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
   if (tool === "rate_changes")
     return "Rate mein badlav (purana average → latest bill):\n" + rows.slice(0, 8).map((r, i) =>
       `${i + 1}. ${r.item_name} (${r.vendor}): ${rs(r.old_avg_rate)} → ${rs(r.latest_rate)}${r.unit ? `/${r.unit}` : ""} (${Number(r.change_pct) > 0 ? "+" : ""}${r.change_pct}%)`).join("\n");
+  if (tool === "menu_profit") {
+    const line = (r: any, i: number) => `${i + 1}. ${r.menu_date} ${String(r.meal_period).replace("_", " ")} (${r.dishes ?? "-"}): ` +
+      `kamai ${rs(r.income)}, kharch ${rs(r.food_cost)}, munafa ${rs(r.profit)} (${r.margin_pct}%)`;
+    const inc = rows.reduce((s, r) => s + Number(r.income), 0), cost = rows.reduce((s, r) => s + Number(r.food_cost), 0);
+    const worst = rows.slice(-3).reverse().filter((r: any) => Number(r.profit) < 0);
+    return `Sabse zyada munafa wale menu (${range.label}, margin % ke hisaab se):\n` + rows.slice(0, 5).map(line).join("\n") +
+      (worst.length ? `\n\nGhate wale:\n` + worst.map(line).join("\n") : "") +
+      `\n\nKul ${rows.length} meal: kamai ${rs(inc)}, khana kharch ${rs(cost)}, munafa ${rs(inc - cost)} (${inc ? Math.round((inc - cost) * 1000 / inc) / 10 : 0}%)` +
+      `\n(Kamai = log × plate rate. Kharch = us menu ki requisition se issue hua saman. Labour shamil nahi.)`;
+  }
   if (tool === "payment_due")
     return "Baaki payment (app mein jo bill 'unpaid' hain):\n" + rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.vendor}: ${rs(r.amount_due)} (${r.bills} bill, sabse purana ${r.oldest_bill})`).join("\n");
   return rows.slice(0, 8).map((r, i) => `${i + 1}. ${r.item_name} — ${r.vendor}: ` +
@@ -410,7 +429,7 @@ Deno.serve(async (req) => {
       let candidate = "";
       try {
         const prompt = lastError ? `${asked}\n\nYour previous query failed: ${lastError}\nWrite a corrected query.` : asked;
-        const r = await ask(engines, SQL_WRITER(canteenId, day), prompt, true);
+        const r = await ask(engines, SQL_WRITER(canteenId, day, choice.month ? (({ from, to }) => `${from} to ${to}`)(rangeFor(choice, 30)) : ""), prompt, true);
         candidate = String(parseJson(r.text).sql ?? "").trim();
         engine = r.engine;
       } catch (e) { lastError = String(e); break; }
@@ -446,6 +465,7 @@ Deno.serve(async (req) => {
     return finish();
   }
   answer = plain(tool, rows, range);
+  if (tool === "menu_profit") rows = [...rows.slice(0, 5), ...rows.slice(-3).filter(r => Number(r.profit) < 0)];
   if (rows.length) {
     try {
       const r = await ask(engines, WRITER, `QUESTION: ${asked}\nLIST:\n${answer}`, false);
