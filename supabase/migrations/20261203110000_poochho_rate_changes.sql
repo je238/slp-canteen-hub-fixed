@@ -34,9 +34,8 @@ GRANT EXECUTE ON FUNCTION public.poochho_rate_changes(uuid, int) TO authenticate
 
 -- "Onion ka pichla rate aur naya rate": per vendor, the latest rate and the
 -- rate it had before it last changed (with that date). The return type
--- changes, so the function is replaced.
-DROP FUNCTION IF EXISTS public.poochho_vendor_rates(uuid, text, int);
-CREATE FUNCTION public.poochho_vendor_rates(p_canteen_id uuid, p_item text DEFAULT NULL, p_days int DEFAULT 60)
+-- changes, so it is a new function; the old poochho_vendor_rates is no longer called.
+CREATE OR REPLACE FUNCTION public.poochho_item_rates(p_canteen_id uuid, p_item text DEFAULT NULL, p_days int DEFAULT 60)
 RETURNS TABLE(item_name text, vendor text, unit text, previous_rate numeric, previous_date date, last_rate numeric, last_date date, bills int)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
 BEGIN
@@ -63,5 +62,5 @@ BEGIN
   FROM r2 GROUP BY r2.item, r2.vend
   ORDER BY max(r2.created_at) DESC LIMIT 30;
 END $$;
-REVOKE ALL ON FUNCTION public.poochho_vendor_rates(uuid, text, int) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.poochho_vendor_rates(uuid, text, int) TO authenticated;
+REVOKE ALL ON FUNCTION public.poochho_item_rates(uuid, text, int) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.poochho_item_rates(uuid, text, int) TO authenticated;

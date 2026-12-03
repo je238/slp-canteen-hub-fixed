@@ -22,7 +22,7 @@ const EXAMPLES = [
 
 const COLS: Record<string, string> = {
   dish_name: "Dish", wasted_kg: "Wastage kg", times_served: "Kitni baar", avg_kg: "Avg kg",
-  item_name: "Item", vendor: "Vendor", unit: "Unit", old_avg_rate: "Pehle", latest_rate: "Ab", change_pct: "Badlav %", latest_date: "Last bill", last_rate: "Last rate", min_rate: "Kam", max_rate: "Zyada",
+  item_name: "Item", vendor: "Vendor", unit: "Unit", old_avg_rate: "Pehle", latest_rate: "Ab", change_pct: "Badlav %", latest_date: "Last bill", previous_rate: "Pichhla rate", previous_date: "Kab tak", last_rate: "Last rate", min_rate: "Kam", max_rate: "Zyada",
   bills: "Bill", amount_due: "Baaki ₹", oldest_bill: "Purana bill", last_date: "Last date",
 };
 

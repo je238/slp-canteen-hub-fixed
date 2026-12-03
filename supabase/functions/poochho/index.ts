@@ -32,7 +32,7 @@ const TOOLS = {
   },
   vendor_rates: {
     say: "anything about the rate of ONE named item: its current and previous rate, how much it rose, which vendor gives it at what price (e.g. 'paneer ka rate', 'onion ka pichla aur naya rate', 'tomato ka rate kitna badha')",
-    rpc: "poochho_vendor_rates",
+    rpc: "poochho_item_rates",
     args: (a: Args, cid: string) => ({ p_canteen_id: cid, p_item: a.item ?? null, p_days: a.days ?? 60 }),
   },
   payment_due: {
