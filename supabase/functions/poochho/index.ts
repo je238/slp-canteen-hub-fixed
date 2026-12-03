@@ -396,10 +396,29 @@ Deno.serve(async (req) => {
   // The laptop telling us where its Qwen is reachable right now, and the
   // token it will accept this session. It proves itself with the laptop's
   // secret, of which only the SHA-256 is stored here.
-  if (body?.register) {
+  const fromLaptop = async () => {
     const { data: row } = await service.from("poochho_engine").select("secret_sha256").eq("id", 1).maybeSingle();
     const given = req.headers.get("x-poochho-secret") ?? "";
-    if (!row?.secret_sha256 || !given || (await sha256(given)) !== row.secret_sha256) return json({ ok: false }, 401);
+    return !!row?.secret_sha256 && !!given && (await sha256(given)) === row.secret_sha256;
+  };
+
+  // Self-test from the laptop: does the free Google key answer? (Never the
+  // paid key, never the key itself in the reply.)
+  if (body?.selftest) {
+    if (!(await fromLaptop())) return json({ ok: false }, 401);
+    const key = Deno.env.get("GEMINI_FREE_KEY")?.trim();
+    if (!key) return json({ ok: true, free_key_set: false });
+    const t0 = Date.now();
+    try {
+      const text = await gemini(key, "gemini-free").chat(ROUTER, String(body.selftest).slice(0, 200), true);
+      return json({ ok: true, free_key_set: true, answered: true, model: geminiModel, ms: Date.now() - t0, reply: text.slice(0, 300) });
+    } catch (e) {
+      return json({ ok: true, free_key_set: true, answered: false, model: geminiModel, error: String((e as Error)?.message ?? e).slice(0, 200) });
+    }
+  }
+
+  if (body?.register) {
+    if (!(await fromLaptop())) return json({ ok: false }, 401);
     const { url: engineUrl, model, token } = body.register;
     if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(String(engineUrl))) return json({ ok: false, error: "bad url" }, 400);
     if (!/^[a-f0-9]{48,128}$/.test(String(token))) return json({ ok: false, error: "bad token" }, 400);
