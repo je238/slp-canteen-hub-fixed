@@ -96,7 +96,7 @@ Reports:
 - punch_diff: difference (antar) between our actual headcount and the company's final / punch count (Eicher final, client count)
 - bills_pending: vendor invoice / bill not received yet (bill nahi aaya, invoice pending)
 - query: any other question about this canteen's data in the app: stock, store, requisitions, issue, purchases total, headcount, plates, meals, staff, attendance, late, budget, menu
-- none: greetings, recipes, general knowledge
+- none: greetings, "what can you do / kya kya aata hai / kya poochh sakta hoon", recipes, general knowledge
 
 Reply with JSON only: {"tool": "...", "dish": "...", "item": "...", "days": ...}
 dish = the dish named for wastage, else null. item = the purchased item named for vendor_rates, in English as on a bill, else null. days = number of days if said ("aaj" 1, "7 din" 7), else null.
@@ -119,8 +119,16 @@ Examples:
 "store mein besan kitna hai" -> {"tool":"query","dish":null,"item":null,"days":null}
 "parso dinner mein kitne log aaye" -> {"tool":"query","dish":null,"item":null,"days":null}
 "good morning" -> {"tool":"none","dish":null,"item":null,"days":null}
+"tum kya kya bata sakte ho" -> {"tool":"none","dish":null,"item":null,"days":null}
 
-If an EARLIER question is given and the new one only adds a time, dish or item ("aur december mein?", "aur aloo ka?"), keep the earlier report and its dish/item unless a new one is named.`;
+EARLIER questions are only context. Use them ONLY when NOW is an incomplete follow-up that just adds a time, dish or item ("aur december mein?", "aur aloo ka?", "october month me"): then keep the earlier report and its dish/item.
+If NOW is a full question on its own, pick the report for NOW alone and ignore EARLIER.
+EARLIER: sabse profitable menu konsa
+NOW: kin dino mein company final count actual se kam tha -> {"tool":"punch_diff","dish":null,"item":null,"days":null}
+EARLIER: sabse profitable menu konsa | kis vendor ka bill nahi aaya
+NOW: tum kya kya kar sakte ho -> {"tool":"none","dish":null,"item":null,"days":null}
+EARLIER: toor dal ka wastage
+NOW: aur november me -> {"tool":"wastage","dish":"toor dal","item":null,"days":null}`;
 
 const WRITER = `You are "SLP AI Bot", the helper inside SLP Canteen Hub. The manager already sees the LIST.
 Reply with ONE plain Hinglish sentence (Roman script) telling the manager what to notice. It is a sentence, not a list line: never start with a number.
@@ -173,8 +181,9 @@ Q: aaj breakfast mein kitne log aaye
 Reply with JSON only: {"sql": "<the query>"}`;
 };
 
-const QUERY_WRITER = `You are "SLP AI Bot". Answer the manager's QUESTION in 1-4 short lines of simple Hinglish (Roman script), using ONLY the DATA rows (they came from the app's database).
-Copy numbers exactly. If DATA is empty, say the app has no entries for this.`;
+const QUERY_WRITER = `You are "SLP AI Bot". Answer the manager's QUESTION (the NOW part; EARLIER is only context) in 1-4 short lines of simple Hinglish (Roman script), using ONLY the DATA rows (they came from the app's database).
+Say plainly what the DATA shows, using its column names (e.g. "issued_value" = issue hue saman ki keemat). Never call it profit, loss or anything the columns do not say.
+Copy numbers exactly. If DATA is empty, say the app has no entries for this. If DATA does not answer the QUESTION, say so.`;
 
 // Functions and keywords a generated query may call with "(".
 const OK_CALLS = new Set(("sum count avg min max round coalesce nullif greatest least date_trunc to_char extract date_part lower upper " +
@@ -355,10 +364,11 @@ function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
   if (tool === "punch_diff") {
     const sum = (k: string) => rows.reduce((s, r) => s + Number(r[k] ?? 0), 0);
     const d = sum("diff"), v = sum("diff_value");
+    const less = rows.filter(r => Number(r.diff) < 0), more = rows.filter(r => Number(r.diff) > 0);
     return `Actual vs company final count (${range.label}), ${rows.length} meal jinme dono count bhare hain:\n` +
       `Actual ${sum("actual").toLocaleString("en-IN")}, company final ${sum("company_final").toLocaleString("en-IN")}, ` +
       `antar ${d > 0 ? "+" : ""}${d.toLocaleString("en-IN")} log (plate rate se ${v < 0 ? "-" : ""}${rs(Math.abs(v))})\n` +
-      `${d < 0 ? "Company ne hamari ginti se kam maana." : d > 0 ? "Company ne hamari ginti se zyada maana." : ""}\n\nSabse bada antar:\n` +
+      `Final count actual se kam: ${less.length} meal, zyada: ${more.length} meal, barabar: ${rows.length - less.length - more.length}.\n\nSabse bada antar:\n` +
       rows.filter(r => Number(r.diff) !== 0).slice(0, 6).map((r, i) => `${i + 1}. ${r.menu_date} ${String(r.meal_period).replace("_", " ")}: actual ${r.actual}, final ${r.company_final} (${Number(r.diff) > 0 ? "+" : ""}${r.diff}, ${rs(r.diff_value)})`).join("\n");
   }
   if (tool === "bills_pending") {
@@ -460,7 +470,14 @@ Deno.serve(async (req) => {
   };
 
   if (!tool) {
-    answer = "Main app ke data ke sawal ka jawab deta hoon: wastage, rate, payment, stock, requisition, headcount, attendance... Inme se kuch poochhiye.";
+    answer = "Main app ke data se jawab deta hoon. Aise poochh sakte hain:\n" +
+      "• Wastage: \"is mahine sabse zyada wastage kis dish mein?\", \"toor dal ka wastage october mein?\"\n" +
+      "• Rate: \"kis kis item ka rate badha?\", \"onion ka purana aur naya rate, kaunsa vendor?\"\n" +
+      "• Munafa: \"november mein sabse profitable menu?\", \"kis meal mein ghata hua?\"\n" +
+      "• Store: \"store keeper ne kya saman kam diya, kis din?\"\n" +
+      "• Headcount: \"actual aur company final count mein kitna antar?\"\n" +
+      "• Bill/payment: \"kis vendor ka bill nahi aaya?\", \"kisko paisa dena baaki hai?\"\n" +
+      "• Baaki koi bhi app ka sawal: stock, requisition, kharid, attendance, headcount (ye jawab 'Andaza' ke saath aata hai).";
     return finish();
   }
 
