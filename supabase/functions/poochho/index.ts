@@ -61,7 +61,7 @@ function withTimeout(ms: number) {
   return { signal: c.signal, done: () => clearTimeout(t) };
 }
 
-function ollama(url: string, model: string, secret: string): Engine {
+function ollama(url: string, model: string, token: string): Engine {
   return {
     name: `laptop:${model}`,
     async chat(system, user, asJson) {
@@ -70,7 +70,7 @@ function ollama(url: string, model: string, secret: string): Engine {
         const r = await fetch(`${url.replace(/\/$/, "")}/api/chat`, {
           method: "POST",
           signal: t.signal,
-          headers: { "Content-Type": "application/json", "x-poochho-secret": secret },
+          headers: { "Content-Type": "application/json", "x-poochho-secret": token },
           body: JSON.stringify({
             model, stream: false, think: false,
             ...(asJson ? { format: "json" } : {}),
@@ -123,6 +123,11 @@ function gemini(key: string, label: string): Engine {
   };
 }
 
+async function sha256(text: string) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** Ask each engine in turn until one answers. */
 async function ask(engines: Engine[], system: string, user: string, asJson: boolean) {
   let last = "no engine";
@@ -150,16 +155,22 @@ Deno.serve(async (req) => {
   const url = Deno.env.get("SUPABASE_URL")!;
   const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
   const service = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const secret = Deno.env.get("POOCHHO_SECRET") ?? "";
   let body: any = {};
   try { body = await req.json(); } catch { /* empty */ }
 
-  // The laptop telling us where its Qwen is reachable right now.
+  // The laptop telling us where its Qwen is reachable right now, and the
+  // token it will accept this session. It proves itself with the laptop's
+  // secret, of which only the SHA-256 is stored here.
   if (body?.register) {
-    if (!secret || req.headers.get("x-poochho-secret") !== secret) return json({ ok: false }, 401);
-    const { url: engineUrl, model } = body.register;
-    if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$|^https:\/\/[a-z0-9.-]+$/i.test(String(engineUrl))) return json({ ok: false, error: "bad url" }, 400);
-    await service.from("poochho_engine").upsert({ id: 1, url: engineUrl, model: String(model || "qwen3:4b-instruct-2507-q4_K_M"), seen_at: new Date().toISOString() });
+    const { data: row } = await service.from("poochho_engine").select("secret_sha256").eq("id", 1).maybeSingle();
+    const given = req.headers.get("x-poochho-secret") ?? "";
+    if (!row?.secret_sha256 || !given || (await sha256(given)) !== row.secret_sha256) return json({ ok: false }, 401);
+    const { url: engineUrl, model, token } = body.register;
+    if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(String(engineUrl))) return json({ ok: false, error: "bad url" }, 400);
+    if (!/^[a-f0-9]{48,128}$/.test(String(token))) return json({ ok: false, error: "bad token" }, 400);
+    await service.from("poochho_engine").update({
+      url: engineUrl, token, model: String(model || "qwen3:4b-instruct-2507-q4_K_M"), seen_at: new Date().toISOString(),
+    }).eq("id", 1);
     return json({ ok: true });
   }
 
@@ -175,8 +186,9 @@ Deno.serve(async (req) => {
 
   // Engines in order: laptop (if it checked in within 10 min), free key, paid key.
   const engines: Engine[] = [];
-  const { data: eng } = await service.from("poochho_engine").select("url, model, seen_at").eq("id", 1).maybeSingle();
-  if (eng && secret && Date.now() - new Date(eng.seen_at).getTime() < 10 * 60_000) engines.push(ollama(eng.url, eng.model, secret));
+  const { data: eng } = await service.from("poochho_engine").select("url, model, token, seen_at").eq("id", 1).maybeSingle();
+  if (eng?.url && eng.token && eng.seen_at && Date.now() - new Date(eng.seen_at).getTime() < 10 * 60_000)
+    engines.push(ollama(eng.url, eng.model, eng.token));
   const freeKey = Deno.env.get("GEMINI_FREE_KEY")?.trim();
   const paidKey = Deno.env.get("GEMINI_API_KEY")?.trim();
   if (freeKey) engines.push(gemini(freeKey, "gemini-free"));

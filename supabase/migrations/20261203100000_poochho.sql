@@ -112,3 +112,14 @@ ALTER TABLE public.poochho_log ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "admins read poochho log" ON public.poochho_log;
 CREATE POLICY "admins read poochho log" ON public.poochho_log FOR SELECT TO authenticated
   USING (public.my_rank() >= 60);
+
+-- The laptop proves itself with its secret (only the SHA-256 is kept here; set
+-- secret_sha256 once by hand) and leaves a fresh per-start token, which the
+-- function then sends with each question. No secret in Supabase Secrets needed.
+ALTER TABLE public.poochho_engine ALTER COLUMN url DROP NOT NULL;
+ALTER TABLE public.poochho_engine ALTER COLUMN model SET DEFAULT 'qwen3:4b-instruct-2507-q4_K_M';
+ALTER TABLE public.poochho_engine ALTER COLUMN seen_at DROP NOT NULL;
+ALTER TABLE public.poochho_engine ALTER COLUMN seen_at DROP DEFAULT;
+ALTER TABLE public.poochho_engine ADD COLUMN IF NOT EXISTS token text;
+ALTER TABLE public.poochho_engine ADD COLUMN IF NOT EXISTS secret_sha256 text;
+REVOKE ALL ON public.poochho_engine FROM anon, authenticated;

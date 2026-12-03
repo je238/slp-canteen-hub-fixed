@@ -4,3 +4,6 @@ project_id = "djexqeisvrybemkftbxm"
 # GET exposes only the public VAPID key used by browser subscription.
 [functions.web-push]
 verify_jwt = false
+
+[functions.poochho]
+verify_jwt = false
