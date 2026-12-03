@@ -474,8 +474,13 @@ function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
     const odd = (r: any) => r.plate_rate != null && Number(r.cost_per_plate) > 3 * Number(r.plate_rate);
     const ok = rows.filter(r => !odd(r)).sort((a, b) => pct(b) - pct(a));
     const bad = rows.filter(odd);
-    const line = (r: any, i: number) => `${i + 1}. ${r.menu_date} ${String(r.meal_period).replace("_", " ")} (${r.dishes ?? "-"}): ` +
-      `${rs(r.cost_per_plate)}/plate` + (r.plate_rate != null ? ` (plate rate ${rs(r.plate_rate)} ka ${r.cost_pct}%)` : "") + `, ${r.people} log`;
+    const line = (r: any, i: number) => {
+      const head = `${i + 1}. ${r.menu_date} ${String(r.meal_period).replace("_", " ")} (${r.dishes ?? "-"}), ${r.people} log: ` +
+        `banane mein ${rs(r.food_cost)} (${rs(r.cost_per_plate)}/plate)`;
+      if (r.plate_rate == null) return head;
+      const inc = Math.round(Number(r.people) * Number(r.plate_rate)), p = inc - Number(r.food_cost);
+      return `${head}, kamai ${rs(inc)} (${rs(r.plate_rate)}/plate), ${p >= 0 ? `munafa ${rs(p)}` : `ghata ${rs(-p)}`}`;
+    };
     const byMeal = new Map<string, number[]>();
     for (const r of ok) byMeal.set(r.meal_period, [...(byMeal.get(r.meal_period) ?? []), Number(r.cost_per_plate)]);
     return `Sabse zyada costing wale menu (${range.label}, plate rate ke % se):\n` + ok.slice(0, 5).map(line).join("\n") +
@@ -483,7 +488,7 @@ function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
       `\n\nMeal-wise average costing/plate: ` + [...byMeal].map(([m, v]) => `${m.replace("_", " ")} ${rs(Math.round(v.reduce((s, x) => s + x, 0) * 100 / v.length) / 100)}`).join(", ") +
       (bad.length ? `\n\n⚠ In ${bad.length} meal ki costing plate rate se 3 guna se zyada hai, entry check karein: ` +
         bad.slice(0, 3).map(r => `${r.menu_date} ${String(r.meal_period).replace("_", " ")} ${rs(r.cost_per_plate)}/plate (kul ${rs(r.food_cost)})`).join("; ") : "") +
-      `\n(Costing = us meal ki requisition se issue hua saman ÷ log.)`;
+      `\n(Banane mein = us meal ki requisition se issue hua saman. Kamai = log × plate rate. Labour, gas shamil nahi.)`;
   }
   if (tool === "consumption") {
     const weeks = rows[0]?.weeks;
