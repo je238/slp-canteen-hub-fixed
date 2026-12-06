@@ -38,6 +38,7 @@ const COLS: Record<string, string> = {
   cost_per_plate: "Costing/plate ₹", cost_pct: "Plate rate ka %", total_issued: "Kul issue", per_week: "Har hafte", value_per_week: "₹/hafta", weeks: "Hafte",
   quantity: "Matra", avg_rate: "Avg rate ₹", step: "Kaam", entries: "Entry", avg_min: "Avg min", median_min: "Aam taur min", slowest_min: "Sabse lamba min",
   hour_slot: "Samay", days: "Din", purchase_in: "Kharid", issue_out: "Issue", returns: "Wapsi", audit_manual: "Audit",
+  created_at_ist: "Kab bani", hours_waiting: "Kitne ghante se", value: "~₹", last_approved_at_ist: "Aakhri approval",
   now_per_100: "Ab /100 log", before_per_100: "Pehle /100 log", now_issued: "Ab kul issue", extra_value: "Zyada ₹",
   actual: "Actual", company_final: "Company final", diff: "Antar", diff_value: "Antar ₹", bill_date: "Kharid", amount: "₹", days_waiting: "Din se",
 };

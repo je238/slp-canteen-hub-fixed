@@ -78,6 +78,11 @@ const TOOLS = {
     rpc: "poochho_approval_time",
     args: (_a: Args, cid: string, r: Range) => ({ p_canteen_id: cid, p_from: r.from, p_to: r.to }),
   },
+  pending_approvals: {
+    say: "what is waiting for approval or issue right now, since when, and when the manager last approved",
+    rpc: "poochho_pending_approvals",
+    args: (_a: Args, cid: string) => ({ p_canteen_id: cid }),
+  },
   stock_timing: {
     say: "at what time of day stock gets updated (purchase in, issue out), and how to improve it",
     rpc: "poochho_stock_timing",
@@ -135,7 +140,8 @@ Reports:
 - menu_cost: costing / lagat of a menu: highest or lowest costing menu, cost per plate, which menu is good cost-wise
 - consumption: average weekly / daily consumption (khapat, kitna lagta hai) of items from the store; item = one item if named
 - item_price: only when AVERAGE / ausat price of an item is asked; any other rate question about one item is vendor_rates
-- approval_time: how long approval takes (requisition approve, issue, purchase approve), average time
+- approval_time: how long approval USUALLY takes, the average time (a general speed question)
+- pending_approvals: what is still waiting RIGHT NOW: which requisition / order is not approved or not issued yet, since when, when the manager last approved (kab se approve nahi kiya, kitne pending hain)
 - stock_timing: what time of day stock is updated / entered, and how to improve (optimize) it
 - issue_check: did the store keeper issue items correctly / any mistake, comparing with the previous month (zyada saman nikala, galti)
 - query: any other question about this canteen's data in the app: stock, store, requisitions, issue, purchases total, headcount, plates, meals, staff, attendance, late, budget, menu
@@ -173,6 +179,9 @@ Examples:
 "paneer ka ausat rate kya pada" -> {"tool":"item_price","dish":null,"item":"Paneer","days":null}
 "approval karne ka average time kya hai" -> {"tool":"approval_time","dish":null,"item":null,"days":null}
 "requisition approve hone mein kitna time lagta hai" -> {"tool":"approval_time","dish":null,"item":null,"days":null}
+"manager ne kab se order approve nahi kiya" -> {"tool":"pending_approvals","dish":null,"item":null,"days":null}
+"kitni requisition pending hai" -> {"tool":"pending_approvals","dish":null,"item":null,"days":null}
+"kaun sa order abhi tak issue nahi hua" -> {"tool":"pending_approvals","dish":null,"item":null,"days":null}
 "daily kis time par stock update hota hai" -> {"tool":"stock_timing","dish":null,"item":null,"days":null}
 "stock entry ka time kaise sudhaare" -> {"tool":"stock_timing","dish":null,"item":null,"days":null}
 "kaunse menu avoid karna chahiye" -> {"tool":"menu_cost","dish":null,"item":null,"days":null}
@@ -426,6 +435,7 @@ const rs = (v: unknown) => `₹${Number(v).toLocaleString("en-IN")}`;
 
 /** The answer's list, built from the rows so its numbers are exact. */
 function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
+  if (!rows.length && tool === "pending_approvals") return "Abhi koi requisition approve ya issue ke liye ruki nahi hai. Sab clear hai.";
   if (!rows.length) return `${range.label} mein is cheez ki abhi app mein koi entry nahi hai. Pichhla mahina ya koi aur din poochh kar dekhein.`;
   if (tool === "wastage") {
     if (rows[0].period) {
@@ -515,6 +525,20 @@ function plain(tool: keyof typeof TOOLS, rows: any[], range: Range): string {
     return `Approval mein lagne wala time (${range.label}):\n` +
       rows.map((r, i) => `${i + 1}. ${r.step}: aam taur par ${t(r.median_min)}, average ${t(r.avg_min)} (${r.entries} entry, sabse lamba ${t(r.slowest_min)})`).join("\n") +
       `\n(\"Aam taur par\" = beech wala samay (median); kuch bahut late entries average ko badha deti hain. Requisition aksar ek din pehle banti hai, isliye ye samay raat bhi gin leta hai.)`;
+  }
+  if (tool === "pending_approvals") {
+    const hrs = (h: unknown) => { const n = Number(h); return n < 24 ? `${n} ghante` : `${Math.floor(n / 24)} din ${n % 24} ghante`; };
+    const meal = (m: string) => String(m ?? "").replace("_", " ");
+    const steps = [...new Set(rows.map(r => r.step))];
+    const total = rows.reduce((s, r) => s + Number(r.value ?? 0), 0);
+    return (rows[0].last_approved_at_ist ? `Manager ne aakhri requisition ${rows[0].last_approved_at_ist} ko approve ki thi.\n` : "") +
+      `Abhi ${rows.length} requisition ruki hain (kul ~${rs(total)} ka saman):\n` +
+      steps.map(s => {
+        const g = rows.filter(r => r.step === s);
+        return `\n${s} (${g.length}):\n` + g.slice(0, 8).map((r, i) => `${i + 1}. Req #${r.req_no}, ${r.req_date} ${meal(r.meal_period)}: ${r.items} item, ~${rs(r.value ?? 0)}, ` +
+          `${r.created_at_ist} ko bani, ${hrs(r.hours_waiting)} se ruki`).join("\n") + (g.length > 8 ? `\n…aur ${g.length - 8} neeche data mein.` : "");
+      }).join("\n") +
+      `\n\n(Jin din ka khana ho chuka hai unki requisition ab bhi pending hai to approve ya cancel kar dein, warna stock aur costing ka hisaab adhoora rahega.)`;
   }
   if (tool === "stock_timing") {
     const total = rows.reduce((s, r) => s + Number(r.entries), 0);
@@ -686,7 +710,7 @@ Deno.serve(async (req) => {
       "• Munafa: \"november mein sabse profitable menu?\", \"kis meal mein ghata hua?\"\n" +
       "• Costing: \"sabse zyada / kam costing wala menu?\", \"costing wise accha menu?\"\n" +
       "• Khapat aur bhav: \"average weekly consumption?\", \"toor dal ki is month average purchase price?\", \"total purchase kitni hui?\"\n" +
-      "• Samay: \"approval ka average time?\", \"stock kis time update hota hai?\"\n" +
+      "• Samay: \"approval ka average time?\", \"stock kis time update hota hai?\", \"manager ne kab se approve nahi kiya?\"\n" +
       "• Store check: \"pichhle mahine se milaake batao store keeper ne sahi nikala?\"\n" +
       "• Store: \"store keeper ne kya saman kam diya, kis din?\"\n" +
       "• Headcount: \"actual aur company final count mein kitna antar?\"\n" +
@@ -744,7 +768,7 @@ Deno.serve(async (req) => {
   else rows = rows.slice(0, 40); // the table under the answer stays short
   // The purchases list speaks for itself; a one-line summary of it was once
   // wrong (it gave Cucumber's 2483 kg as Tomato's).
-  if (rows.length && !["purchases", "menu_cost", "stock_timing", "approval_time", "issue_check"].includes(tool)) {
+  if (rows.length && !["purchases", "menu_cost", "stock_timing", "approval_time", "issue_check", "pending_approvals"].includes(tool)) {
     try {
       const r = await ask(engines, WRITER, `QUESTION: ${asked}\nLIST:\n${answer}`, false);
       const line = r.text.split("\n").map(l => l.trim()).filter(l => l && !/^\d+[.)]/.test(l) && !l.startsWith("•"))[0] ?? "";
